@@ -2325,11 +2325,18 @@ html{font-size:100%;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .pwa-ia em{font-style:normal;font-weight:800;color:#31534a}
 .pwa-install{display:inline-flex;align-items:center;justify-content:center;gap:6px;
   margin:2px auto 3px;padding:10px 18px;border:0;border-radius:999px;
+  max-width:calc(100% - 24px);white-space:nowrap;
   background:linear-gradient(180deg,#1f8570,#14624f);color:#fff;font-size:0.96rem;font-weight:800;
   font-family:inherit;letter-spacing:-.01em;line-height:1.35;cursor:pointer;
   box-shadow:0 3px 10px rgba(20,98,79,.22);-webkit-tap-highlight-color:transparent}
 .pwa-install[hidden]{display:none!important}
 .pwa-install:active{transform:translateY(1px)}
+/* 홈 화면(도사 카드) 안에 흐름으로 놓는 설치 단추 — 떠 있지 않아 무엇도 가리지 않습니다 */
+.pwa-hero{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin:12px auto 4px;
+  padding:9px 16px;border:1px solid rgba(255,255,255,.42);border-radius:999px;
+  background:rgba(255,255,255,.13);color:#f4faf6;font-family:inherit;font-size:0.9rem;font-weight:800;
+  letter-spacing:-.01em;line-height:1.35;cursor:pointer;-webkit-tap-highlight-color:transparent;white-space:nowrap}
+.pwa-hero:active{transform:translateY(1px);background:rgba(255,255,255,.2)}
 .pwa-tip-row.on{background:#f1faf5;border-radius:8px;padding-left:4px;padding-right:4px}
 
 .sr-date-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center;max-width:430px}
@@ -3949,6 +3956,13 @@ html:not([lang="ko"]) .pwa-box{ display:none !important; }
   word-break:keep-all; box-shadow:0 4px 14px rgba(0,0,0,.10);
 }
 .dosa-hint{ font-size:0.74rem; color:#bfd8ca; line-height:1.55; padding:2px 3px 0; word-break:keep-all; }
+/* 답을 찾고 있습니다… — 질문 직후 바로 뜨는 말풍선 (2026-12-05) */
+.dosa-dots{ display:inline-flex; gap:3px; margin-left:5px; vertical-align:middle; }
+.dosa-dots i{ display:block; width:5px; height:5px; border-radius:50%; background:#9fb3a8; animation:dosaDot 1s infinite; }
+.dosa-dots i:nth-child(2){ animation-delay:.15s; }
+.dosa-dots i:nth-child(3){ animation-delay:.3s; }
+@keyframes dosaDot{ 0%,100%{ opacity:.25; transform:translateY(0); } 50%{ opacity:1; transform:translateY(-2px); } }
+#srs-pending{ opacity:.92; }
 
 .dosa-exp{
   display:block; margin:0 auto 2px; appearance:none; cursor:pointer;
@@ -4448,11 +4462,10 @@ details.srt-expert[open]>summary{border-bottom:1px dashed #cfded7}
 .srv-fail p{font-size:.84rem;line-height:1.7;margin:0 0 12px;word-break:keep-all}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.err{background:#8d2f28;color:#fff}
-/* 설치 막대 — 홈·만세력 어느 화면에서도 보이게 */
-#pwa-install.pwa-float{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);
-  z-index:85;box-shadow:0 12px 28px rgba(16,60,48,.28);border:1px solid rgba(255,255,255,.5);background:#1f8570;color:#fff}
-#pwa-install.pwa-float[hidden]{display:none!important}
-@media print{ #pwa-install.pwa-float{display:none!important} }
+/* 설치 단추 — 화면 위쪽 흐름 안에만 둡니다 (2026-12-05)
+   떠 있는(position:fixed) 단추가 아래 단추·카드를 가리던 문제를 없앴습니다.
+   피클 미니앱 안에서는 이 단추를 쓰지 않으므로 감춥니다. */
+@media print{ #pwa-install{display:none!important} }
 /* 설치 안내 시트 */
 .pwa-wrap{position:fixed;inset:0;z-index:120;background:rgba(16,32,26,.45);display:flex;align-items:flex-end;justify-content:center}
 .pwa-sheet{width:100%;max-width:520px;background:#fff;border-radius:18px 18px 0 0;padding:18px 18px calc(22px + env(safe-area-inset-bottom));

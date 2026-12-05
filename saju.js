@@ -4,7 +4,10 @@
    [바뀐 것]
      계산(만세력·3축 산식)과 해설 문안·자료는 서울 서버에서 만듭니다.
      이 파일에는 **그리기와 손짓**만 남습니다.
-       · 명단·설정·일기는 지금처럼 이 브라우저(localStorage)에만 저장합니다.
+       · 웹판은 명단·설정·일기를 이 브라우저(localStorage)에만 저장합니다.
+       · 피클 미니앱 판은 명단을 api/roster, 대화·일기·보관함·설정을
+         api/personal 에 사람(X-User)별로 저장합니다 — 공용 localStorage 에는
+         개인 상태를 하나도 두지 않습니다(초대받은 사람은 빈 화면에서 시작).
        · 화면 HTML 은 서버가 만들어 보내고, 여기서는 받아 끼우기만 합니다.
        · 서버에 보내는 것은 화면을 그리는 데 필요한 값뿐이고, 서버는
          아무것도 저장하지 않습니다.
@@ -38,12 +41,13 @@
     list: [], loaded: false, sel: '', cmp: '', q: '', rel: '', view: 'view', edit: '',
     dw: null, seun: null, month: null, msg: '', form: null, placeManual: false, deep: false,
     qa: {}, gn: null, sort: 'recent', tlEdit: '', tlDraft: null,
-    hideSecret: (function () { try { return localStorage.getItem(K.secret) !== '0'; } catch (e) { return true; } })(),
-    tlSort: (function () { try { return localStorage.getItem(K.tl) === 'desc' ? 'desc' : 'asc'; } catch (e) { return 'asc'; } })()
+    hideSecret: (function () { try { return IS_MINI ? true : (localStorage.getItem(K.secret) !== '0'); } catch (e) { return true; } })(),
+    tlSort: (function () { try { return IS_MINI ? 'asc' : (localStorage.getItem(K.tl) === 'desc' ? 'desc' : 'asc'); } catch (e) { return 'asc'; } })()
   };
   var SRS = {
     self: '', picking: false, sheet: false, newbook: false, prevId: '',
-    diary: null, chat: null, draft: null, rel: '', relOut: '', yfilter: '', seen: ''
+    diary: null, chat: null, draft: null, rel: '', relOut: '', yfilter: '', seen: '',
+    reveal: false, expanded: false, busy: false
   };
   var LANG = 'ko';
   var TR = {};                 /* 번역 캐시 — 서버가 준 것만 */
@@ -134,9 +138,11 @@
     return true;
   }
   function sessionLoad() {
+    if (IS_MINI) return false;          /* 미니앱은 세션 저장소에도 개인 자료를 두지 않습니다 */
     try { var raw = sessionStorage.getItem(SKEY); return raw ? storeApply(JSON.parse(raw)) : false; } catch (e) { return false; }
   }
   function sessionSave() {
+    if (IS_MINI) return false;          /* 서버에 닿지 않으면 이 화면(메모리)에만 남깁니다 */
     try { sessionStorage.setItem(SKEY, JSON.stringify(storeShape())); return true; } catch (e) { return false; }
   }
   function srLoad() {
@@ -196,6 +202,79 @@
       })
       .catch(function () { if (tm) clearTimeout(tm); STORE.mode = 'session'; if (!SR.loaded) srLoad(); fin(); });
   }
+  /* ── 3b. 개인 자료·설정(대화·일기·보관함·언어·설정) ─────────────────
+     피클 미니앱의 localStorage 는 함께 쓰는 모든 사람에게 똑같이 보입니다.
+     그래서 미니앱에서는 개인 상태 키를 하나도 공용 localStorage 에 읽거나 쓰지 않고,
+     사람(X-User)마다 따로 보관하는 이 앱의 백엔드(api/personal)로만 주고받습니다.
+     → 새로 초대된 사람은 빈 명단·빈 대화·기본 설정에서 시작합니다.
+     웹판(일반 브라우저)은 지금처럼 localStorage 를 그대로 씁니다. */
+  var PERS = { arch: null, prefs: {}, pending: {}, timer: 0, touched: false, warned: 0 };
+  /* 설정 하나 읽기·쓰기 — 웹판은 localStorage, 미니앱은 사람별 서버(api/personal) */
+  function prefGet(k) {
+    if (IS_MINI) return PERS.prefs[k];
+    try { return localStorage.getItem(k); } catch (e) { return null; }
+  }
+  function prefSet(k, v) {
+    if (IS_MINI) {
+      PERS.prefs[k] = v;
+      persQueue('prefs', Object.assign({}, PERS.prefs));
+      return;
+    }
+    try { localStorage.setItem(k, v); } catch (e) { }
+  }
+  function applyPrefs() {
+    var p = PERS.prefs || {};
+    if (p.lang && SR_LANGS.filter(function (x) { return x.v === p.lang; }).length) LANG = p.lang;
+    try { document.documentElement.lang = (LANG === 'zh-CN' ? 'zh-Hans' : LANG === 'zh-TW' ? 'zh-Hant' : LANG); } catch (e) { }
+    if (p.self) SRS.self = String(p.self);
+    if (p.seen) SRS.seen = String(p.seen);
+    if (p.secret !== undefined && p.secret !== null) SR.hideSecret = (String(p.secret) !== '0');
+    if (p.tl) SR.tlSort = (p.tl === 'desc') ? 'desc' : 'asc';
+    if (SRS.self && !srFind(SRS.self)) SRS.self = '';
+    /* 처음 들어온 사람 — 오늘 처음 연 것으로 기록해 둘 뿐입니다 */
+    if (!SRS.seen) { SRS.seen = todayStr(); PERS.prefs.seen = SRS.seen; persQueue('prefs', Object.assign({}, PERS.prefs)); }
+  }
+  function persLoad(done) {
+    if (!IS_MINI) { if (done) done(); return; }
+    var fin = function () { if (done) done(); };
+    fetch('api/personal', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r || !r.ok) throw new Error('http'); return r.json(); })
+      .then(function (o) {
+        if (!o || o.ok === false) throw new Error('bad');
+        if (PERS.touched) return;          /* 이미 이 화면에서 새로 쓴 것이 있으면 서버 값으로 덮지 않습니다 */
+        SRS.chat = (Array.isArray(o.chat) ? o.chat : []).slice(-24)
+          .filter(function (m) { return m && typeof m === 'object'; });
+        SRS.diary = (o.diary && Array.isArray(o.diary.list)) ? o.diary : { v: 1, list: [] };
+        PERS.arch = Array.isArray(o.arch) ? o.arch : [];
+        PERS.prefs = (o.prefs && typeof o.prefs === 'object') ? o.prefs : {};
+        applyPrefs();
+      })
+      .catch(function () { })
+      .then(fin, fin);
+  }
+  function persQueue(key, val) {
+    if (!IS_MINI) return false;
+    PERS.touched = true;
+    PERS.pending[key] = val;
+    clearTimeout(PERS.timer);
+    PERS.timer = setTimeout(persFlush, 350);
+    return true;
+  }
+  function persFlush() {
+    var body = PERS.pending; PERS.pending = {};
+    var keys = Object.keys(body);
+    if (!keys.length) return;
+    fetch('api/personal', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+      body: JSON.stringify(body)
+    }).then(function (r) { if (!r || !r.ok) throw new Error('http'); return r.json(); })
+      .then(function (o) { if (!o || o.ok === false) throw new Error('bad'); })
+      .catch(function () {
+        /* 서버에 닿지 않으면 이 화면(메모리)에만 남습니다 — 공용 저장소에는 절대 쓰지 않습니다 */
+        if (!PERS.warned) { PERS.warned = 1; toast('대화·일기를 서버에 저장하지 못했습니다', true); }
+      });
+  }
+
   function srFind(id) { for (var i = 0; i < SR.list.length; i++) if (SR.list[i].id === id) return SR.list[i]; return null; }
   function srAdd(o) {
     var e = srNorm(o); e.at = nowISO(); e.updated = e.at;
@@ -332,11 +411,57 @@
     fillMemo();
     try { srLangSelSync(); } catch (e) { }
     try { i18nSoon(); } catch (e) { }
+    try { qaWait(); } catch (e) { }
+  }
+  /* 문답 — 질문은 이미 내려왔는데 답이 아직 없을 때 '답을 찾고 있습니다…' 를 그 자리에 */
+  function qaWait() {
+    var boxes = document.querySelectorAll('.sr-qa-a');
+    var want = SR.qaSeen || '';
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i].querySelector('.sr-qa-body');
+      if (!b) continue;
+      var txt = String(b.textContent || '').trim();
+      if (!txt && !b.querySelector('.srv-spin')) {
+        b.innerHTML = '<div class="srv-load" role="status" aria-live="polite"><span class="srv-spin" aria-hidden="true"></span><b>답을 찾고 있습니다…</b></div>';
+      } else if (txt && want) {
+        var q = boxes[i].querySelector('.sr-qa-q');
+        var qa = (want === 'gn') ? (SR.gn || {}) : ((SR.qa || {})[want] || {});
+        if (q && qa.a && String(q.textContent || '').trim() === String(qa.q || '').trim()) {
+          SR.qaSeen = '';
+          var det = boxes[i].closest ? boxes[i].closest('details') : null;
+          if (det) det.open = true;      /* 접힌 상자 안이면 펼쳐서 보이게 */
+          try { boxes[i].scrollIntoView({ block: 'nearest' }); } catch (e) { }
+        }
+      }
+    }
+    /* 기운 채우기 문답 — 답이 있으면 그 상자를 펼쳐 둡니다 */
+    if (SR.gn && SR.gn.q) {
+      var d = document.getElementById('sr-gnwrap');
+      if (d) d.open = true;
+    }
   }
   function afterHome() {
     try { srLangSelSync(); } catch (e) { }
     try { i18nSoon(); } catch (e) { }
     try { headSync(); } catch (e) { }
+    try { threadAfterPaint(); } catch (e) { }
+    try { heroInstall(); } catch (e) { }
+  }
+  /* 웹판 — 도사 카드 끝(흐름 안)에 설치 단추를 놓습니다.
+     떠 있던 단추가 대화카드를 가리던 문제를 없애고도 눈에 띄게 두는 자리입니다. */
+  function heroInstall() {
+    if (IS_MINI) return;
+    try {
+      if (isStandalone()) return;
+      var diff = document.querySelector('#srs-home .dosa-diff');
+      if (!diff || !diff.parentNode) return;
+      if (document.getElementById('pwa-hero')) return;
+      var b = document.createElement('button');
+      b.type = 'button'; b.id = 'pwa-hero'; b.className = 'pwa-install pwa-hero';
+      b.textContent = pwaTxt().btn;
+      b.addEventListener('click', installTap);
+      diff.parentNode.insertBefore(b, diff);
+    } catch (e) { }
   }
   function fillMemo() {
     var ta = document.getElementById('sr-memo-ta');
@@ -383,7 +508,7 @@
     }
     if (act === 'tlsort') {
       SR.tlSort = (SR.tlSort === 'desc') ? 'asc' : 'desc';
-      store(K.tl, SR.tlSort); paintDetail(); return true;
+      prefSet(K.tl, SR.tlSort); paintDetail(); return true;
     }
     return false;
   }
@@ -476,7 +601,7 @@
     if (act === 'selfpick-open') { SRS.picking = !SRS.picking; paintHome(); return true; }
     if (act === 'selfpick') {
       var id = el.getAttribute('data-id');
-      if (id) { SRS.picking = false; SRS.self = id; store(K.self, id); repaintBoth(); toast('내 사주로 정했습니다'); }
+      if (id) { SRS.picking = false; SRS.self = id; prefSet(K.self, id); repaintBoth(); toast('내 사주로 정했습니다'); }
       return true;
     }
     if (act === 'newself') { SRS.picking = false; sheetOpen(true); pickNew(); return true; }
@@ -514,8 +639,8 @@
   function onIu(act, el, ev) {
     if (act === 'alllist') { openAllList(); return true; }
     if (act === 'allclose') { closeAllList(); return true; }
-    if (act === 'showsecret') { SR.hideSecret = false; store(K.secret, '0'); closeAllList(); repaintBoth(); return true; }
-    if (act === 'allsecret') { SR.hideSecret = !SR.hideSecret; store(K.secret, SR.hideSecret ? '1' : '0'); openAllList(); return true; }
+    if (act === 'showsecret') { SR.hideSecret = false; prefSet(K.secret, '0'); closeAllList(); repaintBoth(); return true; }
+    if (act === 'allsecret') { SR.hideSecret = !SR.hideSecret; prefSet(K.secret, SR.hideSecret ? '1' : '0'); openAllList(); return true; }
     if (act === 'allsort') { SR.sort = el.getAttribute('data-v') || 'recent'; openAllList(); return true; }
     if (act === 'allrel') { SR.rel = el.getAttribute('data-v') || ''; openAllList(); return true; }
     if (act === 'allpick') { var id = el.getAttribute('data-id'); if (id) { SR.sel = id; SR.view = 'view'; closeAllList(); repaintBoth(); } return true; }
@@ -595,15 +720,25 @@
     var go = function () {
       if (SR.edit) srUpdate(SR.edit, v); else srAdd(v);
       SR.view = 'view'; SR.edit = ''; SR.form = null;
+      saveWait();            /* 누르는 즉시 '저장 중…' 으로 바꿉니다 (같은 단추를 두 번 누르지 않게) */
       repaintBoth(); toast('사주 명단에 저장했습니다');
     };
     if (v.cal === '음' && v.date) {
+      saveWait('음력 날짜를 양력으로 바꾸는 중…');
       api({ mode: 'meta', lang: LANG, lunar: { date: v.date, leap: v.leap } })
-        .then(function (r) { if (!r.lunar) { toast('음력 ' + v.date + ' — 그 달에 윤달이 없거나 환산 범위를 벗어났습니다', true); return; } go(); })
+        .then(function (r) { if (!r.lunar) { toast('음력 ' + v.date + ' — 그 달에 윤달이 없거나 환산 범위를 벗어났습니다', true); paintPanel(); return; } go(); })
         .catch(function () { go(); });
       return;
     }
     go();
+  }
+  /* 저장 단추를 누른 즉시 — 화면을 '저장 중' 으로 바꿔 반응이 바로 보이게 */
+  function saveWait(msg) {
+    var host = document.getElementById('panel-saju');
+    if (!host) return;
+    var e = srFind(SR.sel) || {};
+    host.innerHTML = '<div class="srv-load" role="status" aria-live="polite"><span class="srv-spin" aria-hidden="true"></span><b>' +
+      esc(msg || ((e.name || '사주') + ' — 저장하고 사주를 그리는 중…')) + '</b></div>';
   }
 
   /* ── 9. 생애 타임라인 ────────────────────────────────────────────── */
@@ -660,6 +795,7 @@
     if (!v) { toast('궁금한 것을 적어 주십시오', true); return; }
     SR.qa = SR.qa || {};
     SR.qa[layer] = { q: v, a: '' };
+    SR.qaSeen = layer;
     paintDetail();
     api({ mode: 'qa', lang: LANG, layer: layer, q: v, state: stateOut(), home: homeOut() })
       .then(function (r) {
@@ -671,6 +807,8 @@
     var v = String(q || '').trim();
     if (!v) { toast('궁금한 것을 적어 주십시오', true); return; }
     SR.gn = { q: v, a: '' };
+    SR.qaSeen = 'gn';
+    var d = document.getElementById('sr-gnwrap'); if (d) d.open = true;
     paintDetail();
     api({ mode: 'gn', lang: LANG, q: v, state: stateOut(), home: homeOut() })
       .then(function (r) {
@@ -682,12 +820,18 @@
   /* ── 11. 일기 ────────────────────────────────────────────────────── */
   function diaryLoad() {
     if (SRS.diary) return SRS.diary;
+    SRS.diary = { v: 1, list: [] };
+    if (IS_MINI) return SRS.diary;     /* 미니앱은 공용 localStorage 를 읽지 않습니다 (api/personal 이 채웁니다) */
     var o = null;
     try { o = JSON.parse(store(K.diary) || 'null'); } catch (e) { o = null; }
-    SRS.diary = (o && Array.isArray(o.list)) ? o : { v: 1, list: [] };
+    if (o && Array.isArray(o.list)) SRS.diary = o;
     return SRS.diary;
   }
-  function diarySaveStore() { store(K.diary, JSON.stringify(SRS.diary || { v: 1, list: [] })); }
+  function diarySaveStore() {
+    var d = SRS.diary || { v: 1, list: [] };
+    if (IS_MINI) { persQueue('diary', d); return; }
+    store(K.diary, JSON.stringify(d));
+  }
   function syncDraft() {
     var d = SRS.draft || {};
     d.date = (gv('srs-d-date') || todayStr()).slice(0, 10);
@@ -730,12 +874,30 @@
   /* ── 12. 사주도사 대화 ───────────────────────────────────────────── */
   function chatLoad() {
     if (SRS.chat) return SRS.chat;
+    SRS.chat = [];
+    if (IS_MINI) return SRS.chat;      /* 미니앱은 공용 localStorage 를 읽지 않습니다 (api/personal 이 채웁니다) */
     var o = null;
     try { o = JSON.parse(store(K.chat) || 'null'); } catch (e) { o = null; }
     SRS.chat = (Array.isArray(o) ? o : []).slice(-24).filter(function (m) { return m && typeof m === 'object'; });
     return SRS.chat;
   }
-  function chatSave() { try { store(K.chat, JSON.stringify((SRS.chat || []).slice(-24))); } catch (e) { } }
+  function chatSave() {
+    if (IS_MINI) { persQueue('chat', (SRS.chat || []).slice(-24)); return; }
+    try { store(K.chat, JSON.stringify((SRS.chat || []).slice(-24))); } catch (e) { }
+  }
+  /* 보관함 — 미니앱은 사람별 서버 보관, 웹판은 이 브라우저 보관 */
+  function archLoad() {
+    if (PERS.arch) return PERS.arch;
+    if (IS_MINI) return (PERS.arch = []);
+    var a = [];
+    try { a = JSON.parse(store(K.arch) || '[]'); } catch (e) { a = []; }
+    return (PERS.arch = Array.isArray(a) ? a : []);
+  }
+  function archSave(list) {
+    PERS.arch = list;
+    if (IS_MINI) { persQueue('arch', list.slice(0, 60)); return; }
+    try { store(K.arch, JSON.stringify(list.slice(0, 60))); } catch (e) { }
+  }
   function askDosa(q, ev) {
     var v = String(q || '').trim();
     if (!v) { toast('궁금한 것을 적어 주십시오', true); return; }
@@ -743,17 +905,61 @@
     var msg = { q: v, t: '', h: '', k: '' };
     SRS.chat.push(msg);
     SRS.busy = true;
-    chatSave(); paintHome();
+    chatSave();
+    /* 서버 왕복을 기다리지 않고, 질문 말풍선과 '답을 찾고 있습니다…' 를 바로 띄웁니다 */
+    var tAsk = Date.now();
+    threadPending(v);
     var inp = document.getElementById('srs-ask-in'); if (inp) inp.value = '';
+    var showAnswer = function () {
+      SRS.busy = false; chatSave();
+      SRS.reveal = true;
+      /* 답이 너무 빨리 와도 '답을 찾고 있습니다…' 를 눈으로 볼 수 있게 최소 시간을 둡니다 */
+      var wait = Math.max(0, 450 - (Date.now() - tAsk));
+      setTimeout(paintHome, wait);
+    };
     api({ mode: 'dosa', lang: LANG, q: v, ev: ev || '', state: stateOut(), home: homeOut() })
       .then(function (r) {
         msg.t = r.t || ''; msg.h = r.h || ''; msg.k = r.k || '';
-        SRS.busy = false; chatSave(); paintHome(); flash('srs-thread');
+        showAnswer();
       })
       .catch(function (err) {
         msg.h = '<p>' + esc(err.message || '답을 받지 못했습니다') + '</p>';
-        SRS.busy = false; chatSave(); paintHome();
+        showAnswer();
       });
+  }
+  /* 질문을 보내는 즉시 — 스레드에 질문 + '답을 찾고 있습니다…' */
+  function threadPending(q) {
+    var th = document.getElementById('srs-thread');
+    if (!th) return null;
+    var old = document.getElementById('srs-pending');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var me = document.createElement('div'); me.className = 'srs-th me'; me.textContent = q;
+    var bot = document.createElement('div'); bot.className = 'srs-th bot dosa-bot'; bot.id = 'srs-pending';
+    bot.innerHTML = '<span class="srs-th-t">답을 찾고 있습니다…</span>' +
+      '<span class="dosa-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+    th.appendChild(me); th.appendChild(bot);
+    th.classList.add('dosa-all'); SRS.expanded = true;
+    threadReveal(bot);
+    return bot;
+  }
+  /* 스레드의 마지막 말풍선이 화면에 보이도록 — 스레드 안에서도, 페이지에서도 */
+  function threadReveal(el) {
+    try {
+      var th = document.getElementById('srs-thread');
+      if (th) th.scrollTop = th.scrollHeight;
+      /* smooth 는 늦게 따라오므로 '바로 보이게' 즉시 내립니다 */
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+    } catch (e) { }
+  }
+  /* 서버가 그린 홈으로 바뀐 뒤 — 방금 받은 답이 보이게 펼치고 내립니다 */
+  function threadAfterPaint() {
+    if (!SRS.reveal) return;
+    SRS.reveal = false;
+    var th = document.getElementById('srs-thread');
+    if (!th) return;
+    if (SRS.expanded) th.classList.add('dosa-all');
+    var bots = th.querySelectorAll('.srs-th.bot');
+    threadReveal(bots.length ? bots[bots.length - 1] : th);
   }
 
   /* ── 13. 서랍·전체 명단 ──────────────────────────────────────────── */
@@ -808,17 +1014,22 @@
     var m = list[i] || null;
     if (act === 'expand') {
       var th = document.getElementById('srs-thread');
-      if (th) th.classList.toggle('open');
-      el.textContent = th && th.classList.contains('open') ? '대화 접기 ⌃' : '대화 펼치기 ⌄';
+      if (th) {
+        var on = !th.classList.contains('dosa-all');
+        th.classList.toggle('dosa-all', on);
+        SRS.expanded = on;
+        var bs = document.querySelectorAll('[data-dosa="expand"]');
+        for (var bi = 0; bi < bs.length; bi++) bs[bi].textContent = on ? '대화 접기 ⌃' : '대화 펼치기 ⌄';
+        if (on) threadReveal(th);
+      }
       ev.preventDefault();
       return;
     }
     if (act === 'arch') {
       if (!m) return;
-      var arch = [];
-      try { arch = JSON.parse(store(K.arch) || '[]'); } catch (e) { arch = []; }
+      var arch = archLoad().slice();
       arch.unshift({ q: m.q || '', t: m.t || '', h: m.h || '', k: m.k || '', at: nowISO() });
-      store(K.arch, JSON.stringify(arch.slice(0, 60)));
+      archSave(arch);
       toast('보관함에 담았습니다'); ev.preventDefault(); return;
     }
     if (act === 'copy') {
@@ -1056,7 +1267,7 @@
   function setLang(code) {
     code = (SR_LANGS.filter(function (x) { return x.v === code; }).length) ? code : 'ko';
     LANG = code;
-    store(K.lang, code);
+    prefSet(K.lang, code);
     try { document.documentElement.lang = (code === 'zh-CN' ? 'zh-Hans' : code === 'zh-TW' ? 'zh-Hant' : code); } catch (e) { }
     TR = {};
     LAST.panel = ''; LAST.home = '';
@@ -1254,7 +1465,7 @@
     var b = document.getElementById('pwa-install');
     if (!b) return;
     b.textContent = pwaTxt().btn;
-    b.hidden = !on || isStandalone();
+    b.hidden = !on || IS_MINI || isStandalone();
   }
   function installTap() {
     if (INSTALL) {
@@ -1294,12 +1505,15 @@
 
   /* ── 19. 부팅 ────────────────────────────────────────────────────── */
   function boot() {
-    try { var l = localStorage.getItem(K.lang); if (l && SR_LANGS.filter(function (x) { return x.v === l; }).length) LANG = l; } catch (e) { }
+    try { var l = prefGet(K.lang); if (l && SR_LANGS.filter(function (x) { return x.v === l; }).length) LANG = l; } catch (e) { }
     try { document.documentElement.lang = (LANG === 'zh-CN' ? 'zh-Hans' : LANG === 'zh-TW' ? 'zh-Hant' : LANG); } catch (e) { }
     srLoad();
     diaryLoad(); chatLoad();
-    try { SRS.self = store(K.self) || ''; } catch (e) { }
-    try { SRS.seen = store(K.born) || ''; if (!SRS.seen) { store(K.born, todayStr()); SRS.seen = todayStr(); } } catch (e) { }
+    try { SRS.self = prefGet(K.self) || ''; } catch (e) { }
+    try {
+      SRS.seen = prefGet(K.born) || '';
+      if (!SRS.seen && !IS_MINI) { prefSet(K.born, todayStr()); SRS.seen = todayStr(); }
+    } catch (e) { }
 
     /* 홈 자리 만들기 — 원래 앱과 같은 위치(패널 위) */
     var app = document.getElementById('app-root');
@@ -1321,18 +1535,21 @@
       var t = ev.target;
       if (t && t.closest && t.closest('[data-srs-close]')) { sheetOpen(false); ev.preventDefault(); }
     });
-    /* 설치 단추 — 홈·만세력 어느 화면에서도 보이게 띄웁니다 */
+    /* 설치 단추 — 웹판에서는 화면 위쪽 흐름 안에 그대로 둡니다.
+       떠 있는 단추(position:fixed)는 아래 단추·카드를 가리므로 쓰지 않습니다(2026-12-05).
+       피클 미니앱 안에서는 홈 화면에 추가할 것이 없으므로 안내 째로 감춥니다. */
     var ib = document.getElementById('pwa-install');
-    if (ib) {
+    if (IS_MINI) {
+      var pbox = document.getElementById('pwa-box');
+      if (pbox) pbox.hidden = true;
+    } else if (ib) {
       ib.textContent = pwaTxt().btn;
-      ib.classList.add('pwa-float');
-      if (ib.parentNode !== document.body) document.body.appendChild(ib);
       ib.addEventListener('click', installTap);
     }
     showInstall(!isStandalone());
 
     try { swBoot(); } catch (e) { }
-    initStore(function () { repaintBoth(); });
+    initStore(function () { persLoad(repaintBoth); });
   }
 
   /* 홈 화면 앱(PWA) — sw.js 등록. 새 배포는 network-first 로 다음 열람에 자동 반영됩니다. */
