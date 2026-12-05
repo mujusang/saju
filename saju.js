@@ -1,0 +1,1291 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   ☯ 사주명리 — 화면 껍데기 (44차 · 2026-12-05)
+
+   [바뀐 것]
+     계산(만세력·3축 산식)과 해설 문안·자료는 서울 서버에서 만듭니다.
+     이 파일에는 **그리기와 손짓**만 남습니다.
+       · 명단·설정·일기는 지금처럼 이 브라우저(localStorage)에만 저장합니다.
+       · 화면 HTML 은 서버가 만들어 보내고, 여기서는 받아 끼우기만 합니다.
+       · 서버에 보내는 것은 화면을 그리는 데 필요한 값뿐이고, 서버는
+         아무것도 저장하지 않습니다.
+
+   [통신] POST {API_URL}
+     mode: panel | detail | form | list | home | qa | gn | report | meta | tr | tl | card
+   ═══════════════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  /* ── 0. 설정 ─────────────────────────────────────────────────────── */
+  var CFG = window.SAJU_CFG || {};
+  var API_URL = CFG.url || 'https://tygoqtirwodclwdnyfaw.supabase.co/functions/v1/chart';
+  var API_KEY = CFG.key || '';
+  var IS_MINI = !!CFG.mini;
+
+  var K = {
+    roster: 'saju_roster_v1', lang: 'saju_lang', self: 'saju_self_id',
+    diary: 'saju_diary_v1', chat: 'saju_chat_v1', arch: 'saju_dosa_archive_v1',
+    born: 'saju_home_seen', secret: 'saju_secret_hide', tl: 'saju_tl_sort', jargon: 'saju_jargon'
+  };
+  var SR_RELS = ['본인', '가족', '지인', '상담', '직원', '기타'];
+  var SR_LANGS = [
+    { v: 'ko', n: '한국어' }, { v: 'en', n: 'English' }, { v: 'ja', n: '日本語' },
+    { v: 'zh-CN', n: '简体中文' }, { v: 'zh-TW', n: '繁體中文' },
+    { v: 'vi', n: 'Tiếng Việt' }, { v: 'es', n: 'Español' }, { v: 'fr', n: 'Français' }
+  ];
+
+  /* ── 1. 상태 ─────────────────────────────────────────────────────── */
+  var SR = {
+    list: [], loaded: false, sel: '', cmp: '', q: '', rel: '', view: 'view', edit: '',
+    dw: null, seun: null, month: null, msg: '', form: null, placeManual: false, deep: false,
+    qa: {}, gn: null, sort: 'recent', tlEdit: '', tlDraft: null,
+    hideSecret: (function () { try { return localStorage.getItem(K.secret) !== '0'; } catch (e) { return true; } })(),
+    tlSort: (function () { try { return localStorage.getItem(K.tl) === 'desc' ? 'desc' : 'asc'; } catch (e) { return 'asc'; } })()
+  };
+  var SRS = {
+    self: '', picking: false, sheet: false, newbook: false, prevId: '',
+    diary: null, chat: null, draft: null, rel: '', relOut: '', yfilter: '', seen: ''
+  };
+  var LANG = 'ko';
+  var TR = {};                 /* 번역 캐시 — 서버가 준 것만 */
+  var BUSY = {};               /* 화면별 요청 중 표시 */
+  var LAST = { panel: '', home: '' };
+
+  /* ── 2. 작은 도구 ────────────────────────────────────────────────── */
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function uid() { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function nowISO() { return new Date().toISOString(); }
+  function pad2(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
+  function todayStr(d) { d = d || new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function toast(t, err) {
+    var el = document.getElementById('toast');
+    if (!el) { return; }
+    el.textContent = String(t || '');
+    el.className = 'toast show' + (err ? ' err' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.className = 'toast'; }, 2600);
+  }
+  function store(k, v) {
+    try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
+  }
+  function unstore(k) { try { localStorage.removeItem(k); } catch (e) { } }
+  function flash(id) { var el = document.getElementById(id); if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { } } }
+
+  /* ── 3. 저장소 ───────────────────────────────────────────────────── */
+  function srNorm(o) {
+    o = o || {};
+    var hr = String(o.hour == null ? '' : o.hour).replace(/[^0-9]/g, '');
+    var h = hr === '' ? '' : String(Math.max(0, Math.min(23, parseInt(hr, 10))));
+    var mi = String(o.min == null ? '' : o.min).replace(/[^0-9]/g, '').slice(0, 2);
+    return {
+      id: String(o.id || uid()), demo: (o.demo ? 1 : ''),
+      name: String(o.name || '').slice(0, 40),
+      rel: SR_RELS.indexOf(o.rel) >= 0 ? o.rel : '지인',
+      sex: (o.sex === '남' || o.sex === '여') ? o.sex : '',
+      cal: (o.cal === '음') ? '음' : '양',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(o.date || '')) ? o.date : '',
+      leap: (o.leap === '윤') ? '윤' : '',
+      hour: h, min: (mi === '' || h === '') ? '' : String(Math.min(59, parseInt(mi || '0', 10))),
+      bplace: String(o.bplace || ''), blon: String(o.blon || ''), btz: String(o.btz || ''),
+      sajuManual: String(o.sajuManual || '').replace(/[\s,·ㆍ.\-]+/g, ''),
+      memo: String(o.memo || ''), events: String(o.events || ''),
+      early: (o.early === '1' || o.early === true || o.early === 1) ? '1' : '',
+      tl: Array.isArray(o.tl) ? o.tl.slice(0, 200) : [],
+      relCustom: (o.rel === '기타') ? String(o.relCustom || '').trim().slice(0, 20) : '',
+      secret: (o.secret === true || o.secret === 1 || o.secret === '1' || o.secret === 'true') ? 1 : '',
+      ysFix: (o.ysFix && String((o.ysFix || {}).oh || '') && ['목', '화', '토', '금', '수'].indexOf(String(o.ysFix.oh)) >= 0)
+        ? { oh: String(o.ysFix.oh), at: String(o.ysFix.at || '') } : null,
+      at: o.at || nowISO(), updated: o.updated || o.at || nowISO()
+    };
+  }
+  function srLoad() {
+    var raw = null;
+    try { raw = localStorage.getItem(K.roster); } catch (e) { raw = null; }
+    try {
+      var o = JSON.parse(raw || 'null');
+      if (o && Array.isArray(o.list)) SR.list = o.list.map(srNorm);
+    } catch (e) { SR.list = []; }
+    SR.loaded = true;
+    srFixSel();
+  }
+  function srFixSel() {
+    if (SR.sel && !srFind(SR.sel)) SR.sel = '';
+    if (SR.cmp && (!srFind(SR.cmp) || SR.cmp === SR.sel)) SR.cmp = '';
+    if (!SR.sel && SR.list.length) SR.sel = SR.list[0].id;
+  }
+  function srSave() {
+    srFixSel();
+    try { localStorage.setItem(K.roster, JSON.stringify({ v: 1, list: SR.list.filter(function (x) { return !x.demo; }), at: nowISO() })); }
+    catch (e) { toast('사주 명단을 저장하지 못했습니다 — 저장 공간을 확인해 주십시오', true); return false; }
+    return true;
+  }
+  function srFind(id) { for (var i = 0; i < SR.list.length; i++) if (SR.list[i].id === id) return SR.list[i]; return null; }
+  function srAdd(o) {
+    var e = srNorm(o); e.at = nowISO(); e.updated = e.at;
+    SR.list = SR.list.filter(function (x) { return !x.demo; });
+    SR.list.push(e); SR.sel = e.id; SR.dw = null; SR.seun = null; SR.view = 'view';
+    srSave(); return e;
+  }
+  function srUpdate(id, patch) {
+    var e = srFind(id); if (!e) return null;
+    var n = srNorm(Object.assign({}, e, patch, { id: e.id, at: e.at }));
+    n.updated = nowISO();
+    for (var k in n) e[k] = n[k];
+    srSave(); return e;
+  }
+  function srDelete(id) {
+    var i = -1;
+    for (var j = 0; j < SR.list.length; j++) if (SR.list[j].id === id) i = j;
+    if (i < 0) return;
+    SR.list.splice(i, 1);
+    if (SR.sel === id) SR.sel = SR.list.length ? (SR.list[Math.min(i, SR.list.length - 1)] || {}).id || '' : '';
+    if (SR.cmp === id) SR.cmp = '';
+    SR.dw = null; SR.seun = null;
+    srSave();
+  }
+
+  /* ── 4. 서버 ─────────────────────────────────────────────────────── */
+  function api(payload, opts) {
+    opts = opts || {};
+    var body = JSON.stringify(payload);
+    var headers = { 'Content-Type': 'application/json' };
+    if (API_KEY) { headers['apikey'] = API_KEY; headers['Authorization'] = 'Bearer ' + API_KEY; }
+    var ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    var timer = null;
+    var p = new Promise(function (resolve, reject) {
+      if (ctl) timer = setTimeout(function () { try { ctl.abort(); } catch (e) { } }, opts.timeout || 25000);
+      fetch(API_URL, { method: 'POST', headers: headers, body: body, signal: ctl ? ctl.signal : undefined })
+        .then(function (r) { return r.text().then(function (t) { return { status: r.status, text: t }; }); })
+        .then(function (r) {
+          var j = null;
+          try { j = JSON.parse(r.text); } catch (e) { j = null; }
+          if (!j || j.ok === false) {
+            var msg = (j && j.error && j.error.message) || ('서버 응답 ' + r.status);
+            var err = new Error(msg); err.code = (j && j.error && j.error.code) || 'bad'; throw err;
+          }
+          resolve(j);
+        })
+        .catch(function (e) { reject(e); })
+        .then(function () { if (timer) clearTimeout(timer); });
+    });
+    return p;
+  }
+  function stateOut() {
+    var o = {
+      list: SR.list, sel: SR.sel, view: SR.view, edit: SR.edit, rel: SR.rel, q: SR.q,
+      sort: SR.sort, dw: SR.dw, seun: SR.seun, month: SR.month, cmp: SR.cmp,
+      deep: !!SR.deep, hideSecret: !!SR.hideSecret, tlSort: SR.tlSort, tlEdit: SR.tlEdit,
+      tlDraft: SR.tlDraft, placeManual: !!SR.placeManual, form: SR.form, qa: SR.qa, gn: SR.gn
+    };
+    /* 메모는 기기에만 둡니다 — 서버로 보내지 않고 화면을 끼운 뒤 채웁니다 */
+    o.list = SR.list.map(function (x) {
+      var c = {}; for (var k in x) c[k] = x[k]; c.memo = ''; return c;
+    });
+    if (o.form) { o.form = Object.assign({}, o.form); o.form.memo = ''; }
+    return o;
+  }
+  function homeOut() {
+    return {
+      self: SRS.self, picking: !!SRS.picking, sheet: !!SRS.sheet, newbook: !!SRS.newbook,
+      prevId: SRS.prevId, rel: SRS.rel, relOut: SRS.relOut, yfilter: SRS.yfilter,
+      draft: SRS.draft, chat: SRS.chat, diary: SRS.diary, seen: SRS.seen
+    };
+  }
+
+  /* ── 5. 화면 그리기 ──────────────────────────────────────────────── */
+  function spinner(txt) {
+    return '<div class="srv-load" role="status" aria-live="polite">' +
+      '<span class="srv-spin" aria-hidden="true"></span><b>' + esc(txt || '불러오는 중…') + '</b></div>';
+  }
+  function failBox(err, retry) {
+    var m = (typeof navigator !== 'undefined' && navigator.onLine === false)
+      ? '인터넷이 끊긴 것 같습니다. 연결을 확인하고 다시 시도해 주십시오.'
+      : '서버에 이어지지 않았습니다. 잠시 뒤 다시 시도해 주십시오.';
+    return '<div class="srv-fail" role="alert"><b>화면을 불러오지 못했습니다</b>' +
+      '<p>' + esc(m) + (err && err.message ? '<br><span class="k">(' + esc(String(err.message).slice(0, 120)) + ')</span>' : '') + '</p>' +
+      '<button type="button" class="btn primary" data-retry="' + esc(retry || 'panel') + '">↻ 다시 시도</button></div>';
+  }
+  function paintPanel() {
+    var host = document.getElementById('panel-saju');
+    if (!host) { return; }
+    if (BUSY.panel) { BUSY.panelQueue = true; return; }
+    BUSY.panel = true;
+    var first = !LAST.panel;
+    if (first) host.innerHTML = spinner('사주 화면을 불러오는 중…');
+    api({ mode: 'panel', lang: LANG, state: stateOut(), home: homeOut() })
+      .then(function (r) {
+        LAST.panel = r.html;
+        host.innerHTML = r.html;
+        afterPanel();
+      })
+      .catch(function (e) { host.innerHTML = failBox(e, 'panel'); })
+      .then(function () { BUSY.panel = false; if (BUSY.panelQueue) { BUSY.panelQueue = false; paintPanel(); } });
+  }
+  function paintDetail() {
+    var host = document.getElementById('sr-main');
+    if (!host) { paintPanel(); return; }
+    if (SR.view === 'form') { paintForm(); return; }
+    if (BUSY.detail) { BUSY.detailQueue = true; return; }
+    BUSY.detail = true;
+    api({ mode: 'detail', lang: LANG, state: stateOut(), home: homeOut() })
+      .then(function (r) { host.innerHTML = r.html; afterPanel(); })
+      .catch(function (e) { host.innerHTML = failBox(e, 'detail'); })
+      .then(function () { BUSY.detail = false; if (BUSY.detailQueue) { BUSY.detailQueue = false; paintDetail(); } });
+  }
+  function paintForm() {
+    var host = document.getElementById('sr-main');
+    if (!host) { paintPanel(); return; }
+    api({ mode: 'form', lang: LANG, state: stateOut(), home: homeOut() })
+      .then(function (r) { host.innerHTML = r.html; afterPanel(); })
+      .catch(function (e) { host.innerHTML = failBox(e, 'form'); });
+  }
+  function paintHome() {
+    var host = document.getElementById('srs-home');
+    if (!host) { return; }
+    if (BUSY.home) { BUSY.homeQueue = true; return; }
+    BUSY.home = true;
+    var first = !LAST.home;
+    if (first) host.innerHTML = spinner('오늘의 화면을 불러오는 중…');
+    api({ mode: 'home', lang: LANG, state: stateOut(), home: homeOut() })
+      .then(function (r) { LAST.home = r.html; host.innerHTML = r.html; afterHome(); })
+      .catch(function (e) { if (first) host.innerHTML = failBox(e, 'home'); })
+      .then(function () { BUSY.home = false; if (BUSY.homeQueue) { BUSY.homeQueue = false; paintHome(); } });
+  }
+  function afterPanel() {
+    fillMemo();
+    try { srLangSelSync(); } catch (e) { }
+    try { i18nSoon(); } catch (e) { }
+  }
+  function afterHome() {
+    try { srLangSelSync(); } catch (e) { }
+    try { i18nSoon(); } catch (e) { }
+    try { headSync(); } catch (e) { }
+  }
+  function fillMemo() {
+    var ta = document.getElementById('sr-memo-ta');
+    if (!ta || !SR.sel) return;
+    var e = srFind(SR.sel);
+    if (e && String(ta.value || '') !== String(e.memo || '')) ta.value = e.memo || '';
+  }
+  function headSync() {
+    try {
+      var hd = document.querySelector('#srs-home .srs-top');
+      if (!hd) return;
+      var h = Math.round(hd.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty('--srs-head', h + 'px');
+    } catch (e) { }
+  }
+  /* 서버 응답 두 개(패널·홈)가 같은 상태를 보도록 묶어 그립니다 */
+  function repaintBoth() { paintHome(); paintPanel(); }
+
+  /* ── 6. 손짓(이벤트) ─────────────────────────────────────────────── */
+  function onPick(act, el) {
+    if (act === 'sel') {
+      SR.sel = el.getAttribute('data-id') || ''; SR.cmp = ''; SR.dw = null; SR.seun = null; SR.month = null;
+      SR.view = 'view'; SR.qa = {}; SR.gn = null;
+      paintPanel(); return true;
+    }
+    if (act === 'rel') { SR.rel = el.getAttribute('data-v') || ''; SR.view = 'view'; paintPanel(); return true; }
+    if (act === 'dw') {
+      var n = parseInt(el.getAttribute('data-n'), 10);
+      SR.dw = (SR.dw === n) ? null : n; SR.seun = null; SR.month = null; paintDetail(); return true;
+    }
+    if (act === 'seun') {
+      var y = parseInt(el.getAttribute('data-y'), 10);
+      SR.seun = (SR.seun === y) ? null : y; SR.month = null; paintDetail(); return true;
+    }
+    if (act === 'month') {
+      var mo = parseInt(el.getAttribute('data-m'), 10);
+      SR.month = (SR.month === mo) ? null : mo; paintDetail(); return true;
+    }
+    if (act === 'cmpgo') {
+      var s = document.getElementById('sr-cmp-sel');
+      SR.cmp = s ? s.value : ''; paintDetail();
+      if (SR.cmp) toast('두 사람을 비교합니다');
+      return true;
+    }
+    if (act === 'tlsort') {
+      SR.tlSort = (SR.tlSort === 'desc') ? 'asc' : 'desc';
+      store(K.tl, SR.tlSort); paintDetail(); return true;
+    }
+    return false;
+  }
+  function onClick(ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+
+    var retry = t.closest('[data-retry]');
+    if (retry) {
+      var which = retry.getAttribute('data-retry');
+      if (which === 'home') paintHome(); else if (which === 'detail') paintDetail(); else paintPanel();
+      return;
+    }
+    if (t.closest('[data-exp-close]')) { closeExpMenu(); return; }
+    var ce = t.closest('[data-city]');
+    if (ce) { pickCity(ce.getAttribute('data-city'), ce.getAttribute('data-lon'), ce.getAttribute('data-tz')); return; }
+
+    var de = t.closest('[data-dosa]');
+    if (de) { onDosa(de.getAttribute('data-dosa'), de, ev); return; }
+
+    var ie = t.closest('[data-iu]');
+    if (ie) { if (onIu(ie.getAttribute('data-iu'), ie, ev)) return; }
+
+    var se = t.closest('[data-srs]');
+    if (se) { if (onSrs(se.getAttribute('data-srs'), se, ev)) { ev.preventDefault(); return; } }
+
+    var el = t.closest('[data-sr]');
+    if (el) {
+      var act = el.getAttribute('data-sr');
+      var id = el.getAttribute('data-id') || '';
+      if (onPick(act, el)) return;
+      onSr(act, el, id);
+    }
+  }
+  function onSr(act, el, id) {
+    if (act === 'new') { SR.form = { rel: '지인', cal: '양' }; SR.edit = ''; SR.view = 'form'; SR.placeManual = false; paintPanel(); return; }
+    if (act === 'edit') { var e0 = srFind(id); if (!e0) return; SR.form = Object.assign({}, e0); SR.edit = id; SR.view = 'form'; paintPanel(); return; }
+    if (act === 'cancel') { SR.view = 'view'; SR.edit = ''; SR.form = null; paintPanel(); return; }
+    if (act === 'save') { saveForm(); return; }
+    if (act === 'del') {
+      var e1 = srFind(id); if (!e1) return;
+      if (!window.confirm('「' + (e1.name || '이름 없음') + '」을(를) 사주 명단에서 지웁니다. 되돌릴 수 없습니다. 계속할까요?')) return;
+      srDelete(id); SR.view = 'view'; repaintBoth(); toast('명단에서 지웠습니다'); return;
+    }
+    if (act === 'hour') {
+      var hh = parseInt(el.getAttribute('data-h'), 10);
+      var e2 = srFind(SR.sel); if (!e2) return;
+      if (!window.confirm(pad2(hh) + '시 시진으로 확정하고 저장할까요? (생시를 ' + pad2(hh) + '시로 바꿉니다)')) return;
+      srUpdate(e2.id, { hour: hh }); SR.dw = null; SR.seun = null; repaintBoth(); toast(pad2(hh) + '시로 확정했습니다'); return;
+    }
+    if (act === 'memosave') {
+      var ta = document.getElementById('sr-memo-ta');
+      srUpdate(id || SR.sel, { memo: ta ? ta.value : '' });
+      var msg = document.getElementById('sr-msg'); if (msg) msg.textContent = '저장했습니다';
+      toast('메모를 저장했습니다'); return;
+    }
+    if (act === 'expmenu') { openExpMenu(); return; }
+    if (act === 'copy') { doCopy(); return; }
+    if (act === 'exp') { srExport(); return; }
+    if (act === 'imp') { var fi = document.getElementById('sr-file'); if (fi) fi.click(); return; }
+    if (act === 'demo') { openDemo(); return; }
+    if (act === 'democlose') { closeDemo(); return; }
+    if (act === 'qaask') { askQa(el.getAttribute('data-layer') || 'easy', el.getAttribute('data-v') || ''); return; }
+    if (act === 'qafree') { var qi = document.getElementById('sr-qa-' + (el.getAttribute('data-layer') || 'easy') + '-in'); askQa(el.getAttribute('data-layer') || 'easy', qi ? qi.value : ''); return; }
+    if (act === 'gnask') { askGn(el.getAttribute('data-v') || ''); return; }
+    if (act === 'gnfree') { var gi = document.getElementById('sr-gn-in'); askGn(gi ? gi.value : ''); return; }
+    if (act === 'yspick') { SR.dw = null; SR.seun = null; SR.month = null; srUpdate(SR.sel, { ysFix: { oh: el.getAttribute('data-v'), at: nowISO() } }); repaintBoth(); toast(el.getAttribute('data-v') + ' 을(를) 용신으로 놓고 다시 그렸습니다'); return; }
+    if (act === 'ysret') { SR.dw = null; SR.seun = null; SR.month = null; srUpdate(SR.sel, { ysFix: null }); repaintBoth(); toast('고정 산식 용신으로 되돌렸습니다'); return; }
+    if (act === 'retrogo') { paintDetail(); flash('sr-retro'); return; }
+    if (act === 'easygo') { flash('sr-easy'); return; }
+    if (act === 'tladd') { tlAdd(); return; }
+    if (act === 'tledit') { SR.tlEdit = id; paintDetail(); return; }
+    if (act === 'tlcancel') { SR.tlEdit = ''; paintDetail(); return; }
+    if (act === 'tlsave') { tlSave(id); return; }
+    if (act === 'tldel') { tlDel(id); return; }
+    if (act === 'tlout') { tlOut(id, el.getAttribute('data-v') || ''); return; }
+    if (act === 'schoolfill') { tlSchool('fill'); return; }
+    if (act === 'schoolclear') { tlSchool('clear'); return; }
+  }
+
+  /* ── 7. 홈(사주도사) 손짓 ────────────────────────────────────────── */
+  function onSrs(act, el, ev) {
+    if (act === 'sheet') { SRS.newbook = false; SRS.prevId = ''; sheetOpen(true); if (ev) ev.preventDefault(); return true; }
+    if (act === 'selfpick-open') { SRS.picking = !SRS.picking; paintHome(); return true; }
+    if (act === 'selfpick') {
+      var id = el.getAttribute('data-id');
+      if (id) { SRS.picking = false; SRS.self = id; store(K.self, id); repaintBoth(); toast('내 사주로 정했습니다'); }
+      return true;
+    }
+    if (act === 'newself') { SRS.picking = false; sheetOpen(true); pickNew(); return true; }
+    if (act === 'jump') {
+      var to = el.getAttribute('data-to') || '';
+      var sec = to ? document.getElementById(to) : null;
+      try { if (sec && sec.tagName === 'DETAILS') sec.open = true; } catch (e) { }
+      if (sec && sec.scrollIntoView) { try { sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { } }
+      return true;
+    }
+    if (act === 'ask') { askDosa(el.getAttribute('data-q') || ''); return true; }
+    if (act === 'send') { var inp = document.getElementById('srs-ask-in'); askDosa(inp ? inp.value : ''); return true; }
+    if (act === 'review') { SRS.draft = Object.assign({ date: todayStr(), title: '', text: '', mood: '', open: true, edit: '' }, SRS.draft || {}); paintHome(); flash('srs-diary'); return true; }
+    if (act === 'dopen') {
+      var d = SRS.draft || {};
+      d.open = !d.open; if (d.open && !d.date) d.date = todayStr(); if (!d.open) d.edit = '';
+      SRS.draft = d; paintHome(); flash('srs-diary'); return true;
+    }
+    if (act === 'dcancel') { SRS.draft = { date: todayStr(), title: '', text: '', mood: '', open: false, edit: '' }; paintHome(); return true; }
+    if (act === 'dmood') {
+      SRS.draft = SRS.draft || {};
+      var v = el.getAttribute('data-v') || '';
+      SRS.draft.mood = (SRS.draft.mood === v) ? '' : v;
+      syncDraft(); paintHome(); flash('srs-diary'); return true;
+    }
+    if (act === 'dsave') { syncDraft(); diarySave(); return true; }
+    if (act === 'dedit') { diaryEdit(el.getAttribute('data-id')); return true; }
+    if (act === 'ddel') { diaryDel(el.getAttribute('data-id')); return true; }
+    if (act === 'dyear') { SRS.yfilter = el.getAttribute('data-v') || ''; paintHome(); flash('srs-diary'); return true; }
+    if (act === 'rel') { SRS.rel = el.getAttribute('data-id') || ''; paintHome(); flash('srs-rel'); return true; }
+    if (act === 'relnew') { sheetOpen(true); pickNew(); return true; }
+    if (act === 'event') { askDosa(el.getAttribute('data-ev') || 'contract', el.getAttribute('data-ev') || 'contract'); return true; }
+    return false;
+  }
+  function onIu(act, el, ev) {
+    if (act === 'alllist') { openAllList(); return true; }
+    if (act === 'allclose') { closeAllList(); return true; }
+    if (act === 'showsecret') { SR.hideSecret = false; store(K.secret, '0'); closeAllList(); repaintBoth(); return true; }
+    if (act === 'allsecret') { SR.hideSecret = !SR.hideSecret; store(K.secret, SR.hideSecret ? '1' : '0'); openAllList(); return true; }
+    if (act === 'allsort') { SR.sort = el.getAttribute('data-v') || 'recent'; openAllList(); return true; }
+    if (act === 'allrel') { SR.rel = el.getAttribute('data-v') || ''; openAllList(); return true; }
+    if (act === 'allpick') { var id = el.getAttribute('data-id'); if (id) { SR.sel = id; SR.view = 'view'; closeAllList(); repaintBoth(); } return true; }
+    if (act === 'alldel') {
+      var id2 = el.getAttribute('data-id'); var e3 = srFind(id2);
+      if (e3 && window.confirm('「' + (e3.name || '이름 없음') + '」을(를) 지웁니다. 되돌릴 수 없습니다.')) { srDelete(id2); openAllList(); paintPanel(); }
+      return true;
+    }
+    if (act === 'deep') { SR.deep = true; var d = document.getElementById('sr-deep'); if (d) d.open = true; flash('sr-deep'); return true; }
+    if (act === 'go') {
+      var to = el.getAttribute('data-to') || '';
+      var sec = to ? document.getElementById(to) : null;
+      if (sec && sec.scrollIntoView) { try { sec.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { } }
+      return true;
+    }
+    if (act === 'card') { doPngCard(); return true; }
+    return false;
+  }
+
+  /* ── 8. 사람 넣기·고치기 ─────────────────────────────────────────── */
+  function gv(id) { var el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; }
+  function gc(id) { var el = document.getElementById(id); return !!(el && el.checked); }
+  /* 생년월일 — 연·월·일 세 칸을 한 줄(YYYY-MM-DD)로 */
+  function formDate() {
+    var y = gv('sr-f-y').replace(/[^0-9]/g, '').slice(0, 4);
+    var mo = gv('sr-f-m'), d = gv('sr-f-d');
+    var hid = document.getElementById('sr-f-date');
+    var v = (y.length === 4 && mo && d) ? (y + '-' + pad2(mo) + '-' + pad2(d)) : '';
+    if (hid && hid.value !== v) hid.value = v;
+    return v;
+  }
+  /* 도시 — 서버가 준 목록에서 골라 경도·타임존을 채웁니다 */
+  var PLACES = null;
+  function loadPlaces() {
+    if (PLACES) return Promise.resolve(PLACES);
+    return api({ mode: 'meta', lang: LANG }).then(function (r) { PLACES = r.places || []; return PLACES; });
+  }
+  function citySearch() {
+    var q = gv('sr-f-placeq');
+    var box = document.getElementById('sr-city-list');
+    if (!box) return;
+    if (!q) { box.innerHTML = ''; box.classList.remove('on'); return; }
+    loadPlaces().then(function (list) {
+      var ql = q.toLowerCase();
+      var hit = list.filter(function (x) { return x.name && (x.name.toLowerCase().indexOf(ql) >= 0); }).slice(0, 8);
+      box.innerHTML = hit.length ? hit.map(function (x) {
+        return '<button type="button" class="sr-city-it" data-city="' + esc(x.name) + '" data-lon="' + esc(x.lon) + '" data-tz="' + esc(x.tz) + '">' +
+          '<b>' + esc(x.name) + '</b><i>' + esc(String(x.lon)) + '° · ' + esc(x.tz) + '</i></button>';
+      }).join('') : '<div class="sr-city-none">그 이름의 도시를 찾지 못했습니다 — 경도와 타임존을 직접 넣으셔도 됩니다.</div>';
+      box.classList.add('on');
+    }).catch(function () { });
+  }
+  function pickCity(name, lon, tz) {
+    var p = document.getElementById('sr-f-place'); if (p) p.value = name;
+    var q = document.getElementById('sr-f-placeq'); if (q) q.value = name;
+    var l = document.getElementById('sr-f-lon'); if (l) l.value = String(lon);
+    var t = document.getElementById('sr-f-tz'); if (t) t.value = tz || 'Asia/Seoul';
+    var box = document.getElementById('sr-city-list'); if (box) { box.innerHTML = ''; box.classList.remove('on'); }
+    SR.placeManual = true;
+  }
+  function readForm() {
+    var d = formDate();
+    return srNorm({
+      id: SR.edit || undefined,
+      name: gv('sr-f-name'), rel: gv('sr-f-rel'), relCustom: gv('sr-f-relc'), sex: gv('sr-f-sex'),
+      cal: gv('sr-f-cal'), date: d, leap: gv('sr-f-leap'), hour: gv('sr-f-hour'), min: gv('sr-f-min'),
+      bplace: gv('sr-f-place'), blon: gv('sr-f-lon'), btz: gv('sr-f-tz'), sajuManual: gv('sr-f-saju'),
+      secret: gc('sr-f-secret'), memo: gv('sr-f-memo')
+    });
+  }
+  function saveForm() {
+    var v = readForm();
+    if (!v.name) { toast('이름을 넣어 주십시오'); return; }
+    if (!v.date && !v.sajuManual) { toast('생년월일을 넣어 주십시오'); return; }
+    var go = function () {
+      if (SR.edit) srUpdate(SR.edit, v); else srAdd(v);
+      SR.view = 'view'; SR.edit = ''; SR.form = null;
+      repaintBoth(); toast('사주 명단에 저장했습니다');
+    };
+    if (v.cal === '음' && v.date) {
+      api({ mode: 'meta', lang: LANG, lunar: { date: v.date, leap: v.leap } })
+        .then(function (r) { if (!r.lunar) { toast('음력 ' + v.date + ' — 그 달에 윤달이 없거나 환산 범위를 벗어났습니다', true); return; } go(); })
+        .catch(function () { go(); });
+      return;
+    }
+    go();
+  }
+
+  /* ── 9. 생애 타임라인 ────────────────────────────────────────────── */
+  function tlYearInput() { return gv('sr-tl-y'); }
+  function tlAdd() {
+    var e = srFind(SR.sel); if (!e) { toast('먼저 사람을 고르십시오', true); return; }
+    var t = gv('sr-tl-t');
+    if (!t) { toast('사건 내용을 함께 적어 주십시오', true); return; }
+    api({ mode: 'tl', lang: LANG, op: 'add', y: tlYearInput(), a: gv('sr-tl-a'), m: gv('sr-tl-m'), k: gv('sr-tl-k'), t: t, entry: e })
+      .then(function (r) {
+        if (!r.item) { toast('연도(1980) · 나이(8살) · 학교(초3·중2·고3)로 넣어 주십시오', true); return; }
+        var L = (e.tl || []).slice(); L.push(r.item);
+        srUpdate(e.id, { tl: L, events: r.events || e.events });
+        SR.tlDraft = { y: String(r.item.y), k: r.item.k };
+        SR.tlEdit = ''; paintDetail();
+        toast(r.item.y + '년 · ' + String(r.item.t || '').slice(0, 20) + ' — 넣었습니다');
+      })
+      .catch(function (err) { toast(err.message || '넣지 못했습니다', true); });
+  }
+  function tlSave(id) {
+    var e = srFind(SR.sel); if (!e) return;
+    var it = null;
+    (e.tl || []).forEach(function (x) { if (x.id === id) it = x; });
+    if (!it) return;
+    api({ mode: 'tl', lang: LANG, op: 'edit', y: gv('sr-tle-y'), a: gv('sr-tle-a'), m: gv('sr-tle-m'), k: gv('sr-tle-k'), t: gv('sr-tle-t'), entry: e })
+      .then(function (r) {
+        if (!r.item) { toast('연도나 나이를 넣어 주십시오', true); return; }
+        it.y = r.item.y; it.m = r.item.m; it.k = r.item.k; it.t = r.item.t;
+        srUpdate(e.id, { tl: e.tl, events: r.events || e.events });
+        SR.tlEdit = ''; paintDetail(); toast('고쳤습니다');
+      })
+      .catch(function (err) { toast(err.message || '고치지 못했습니다', true); });
+  }
+  function tlDel(id) {
+    var e = srFind(SR.sel); if (!e) return;
+    var L = (e.tl || []).filter(function (x) { return x.id !== id; });
+    srUpdate(e.id, { tl: L }); paintDetail(); toast('지웠습니다');
+  }
+  function tlOut(id, v) {
+    var e = srFind(SR.sel); if (!e) return;
+    (e.tl || []).forEach(function (x) { if (x.id === id) x.out = (x.out === v) ? '' : v; });
+    srUpdate(e.id, { tl: e.tl }); paintDetail();
+  }
+  function tlSchool(mode) {
+    var e = srFind(SR.sel); if (!e) return;
+    api({ mode: 'tl', lang: LANG, op: 'school', mode: mode, entry: e })
+      .then(function (r) { if (Array.isArray(r.tl)) { srUpdate(e.id, { tl: r.tl }); paintDetail(); } })
+      .catch(function (err) { toast(err.message || '학제 눈금을 만들지 못했습니다', true); });
+  }
+
+  /* ── 10. 문답 ────────────────────────────────────────────────────── */
+  function askQa(layer, q) {
+    var v = String(q || '').trim();
+    if (!v) { toast('궁금한 것을 적어 주십시오', true); return; }
+    SR.qa = SR.qa || {};
+    SR.qa[layer] = { q: v, a: '' };
+    paintDetail();
+    api({ mode: 'qa', lang: LANG, layer: layer, q: v, state: stateOut(), home: homeOut() })
+      .then(function (r) {
+        if (SR.qa[layer] && SR.qa[layer].q === v) { SR.qa[layer].a = r.html || ''; paintDetail(); }
+      })
+      .catch(function (err) { toast(err.message || '답을 받지 못했습니다', true); });
+  }
+  function askGn(q) {
+    var v = String(q || '').trim();
+    if (!v) { toast('궁금한 것을 적어 주십시오', true); return; }
+    SR.gn = { q: v, a: '' };
+    paintDetail();
+    api({ mode: 'gn', lang: LANG, q: v, state: stateOut(), home: homeOut() })
+      .then(function (r) {
+        if (SR.gn && SR.gn.q === v) { SR.gn.a = r.html || ''; paintDetail(); }
+      })
+      .catch(function (err) { toast(err.message || '답을 받지 못했습니다', true); });
+  }
+
+  /* ── 11. 일기 ────────────────────────────────────────────────────── */
+  function diaryLoad() {
+    if (SRS.diary) return SRS.diary;
+    var o = null;
+    try { o = JSON.parse(store(K.diary) || 'null'); } catch (e) { o = null; }
+    SRS.diary = (o && Array.isArray(o.list)) ? o : { v: 1, list: [] };
+    return SRS.diary;
+  }
+  function diarySaveStore() { store(K.diary, JSON.stringify(SRS.diary || { v: 1, list: [] })); }
+  function syncDraft() {
+    var d = SRS.draft || {};
+    d.date = (gv('srs-d-date') || todayStr()).slice(0, 10);
+    d.title = gv('srs-d-title');
+    d.text = (document.getElementById('srs-d-text') || {}).value || '';
+    SRS.draft = d;
+  }
+  function diarySave() {
+    diaryLoad();
+    var d = SRS.draft || {};
+    if (!String(d.text || '').trim()) { toast('오늘의 기록을 적어 주십시오', true); return; }
+    var L = SRS.diary.list;
+    if (d.edit) {
+      for (var i = 0; i < L.length; i++) if (L[i].id === d.edit) {
+        L[i] = Object.assign({}, L[i], { date: d.date, title: d.title, text: d.text, mood: d.mood || '' });
+      }
+    } else {
+      L.push({ id: uid(), date: d.date || todayStr(), title: d.title || '', text: d.text, mood: d.mood || '', at: nowISO() });
+    }
+    SRS.draft = { date: todayStr(), title: '', text: '', mood: '', open: false, edit: '' };
+    diarySaveStore(); paintHome(); flash('srs-diary'); toast('오늘의 일기에 담았습니다');
+  }
+  function diaryEdit(id) {
+    diaryLoad();
+    var it = null;
+    (SRS.diary.list || []).forEach(function (x) { if (x.id === id) it = x; });
+    if (!it) return;
+    SRS.draft = { date: it.date, title: it.title, text: it.text, mood: it.mood || '', open: true, edit: id };
+    paintHome(); flash('srs-diary');
+  }
+  function diaryDel(id) {
+    diaryLoad();
+    if (!window.confirm('이 기록을 지웁니다. 되돌릴 수 없습니다.')) return;
+    SRS.diary.list = (SRS.diary.list || []).filter(function (x) { return x.id !== id; });
+    diarySaveStore(); paintHome(); flash('srs-diary');
+  }
+
+  /* ── 12. 사주도사 대화 ───────────────────────────────────────────── */
+  function chatLoad() {
+    if (SRS.chat) return SRS.chat;
+    var o = null;
+    try { o = JSON.parse(store(K.chat) || 'null'); } catch (e) { o = null; }
+    SRS.chat = (Array.isArray(o) ? o : []).slice(-24).filter(function (m) { return m && typeof m === 'object'; });
+    return SRS.chat;
+  }
+  function chatSave() { try { store(K.chat, JSON.stringify((SRS.chat || []).slice(-24))); } catch (e) { } }
+  function askDosa(q, ev) {
+    var v = String(q || '').trim();
+    if (!v) { toast('궁금한 것을 적어 주십시오', true); return; }
+    chatLoad();
+    var msg = { q: v, t: '', h: '', k: '' };
+    SRS.chat.push(msg);
+    SRS.busy = true;
+    chatSave(); paintHome();
+    var inp = document.getElementById('srs-ask-in'); if (inp) inp.value = '';
+    api({ mode: 'dosa', lang: LANG, q: v, ev: ev || '', state: stateOut(), home: homeOut() })
+      .then(function (r) {
+        msg.t = r.t || ''; msg.h = r.h || ''; msg.k = r.k || '';
+        SRS.busy = false; chatSave(); paintHome(); flash('srs-thread');
+      })
+      .catch(function (err) {
+        msg.h = '<p>' + esc(err.message || '답을 받지 못했습니다') + '</p>';
+        SRS.busy = false; chatSave(); paintHome();
+      });
+  }
+
+  /* ── 13. 서랍·전체 명단 ──────────────────────────────────────────── */
+  function sheetOpen(open) {
+    var col = document.querySelector('.col-in');
+    if (!col) return;
+    SRS.sheet = !!open;
+    if (open) {
+      col.classList.add('srs-open');
+      document.body.classList.add('srs-drawer');
+      if (!document.body.classList.contains('srs-chart')) { try { document.documentElement.style.overflow = 'hidden'; } catch (e) { } }
+      paintPanel();
+      try { col.scrollTop = 0; } catch (e) { }
+    } else {
+      col.classList.remove('srs-open');
+      document.body.classList.remove('srs-drawer');
+      document.body.classList.remove('srs-chart');
+      try { document.documentElement.style.overflow = ''; } catch (e) { }
+      paintHome();
+    }
+  }
+  function pickNew() {
+    SRS.newbook = true; SRS.prevId = SRS.self || '';
+    SR.form = { rel: '지인', cal: '양' }; SR.edit = ''; SR.view = 'form';
+    paintPanel(); flash('panel-saju');
+  }
+  function openAllList() {
+    api({ mode: 'list', lang: LANG, state: Object.assign(stateOut(), { view: 'form', edit: '__all__' }), home: homeOut() })
+      .then(function (r) { showSheet(r.html); })
+      .catch(function (e) { toast(e.message || '명단을 불러오지 못했습니다', true); });
+  }
+  function closeAllList() { var w = document.getElementById('iu-allwrap'); if (w && w.parentNode) w.parentNode.removeChild(w); }
+  function showSheet(html) {
+    closeAllList();
+    var w = document.createElement('div');
+    w.className = 'iu-allwrap';
+    w.id = 'iu-allwrap';
+    w.innerHTML = html;
+    document.body.appendChild(w);
+    if (typeof srI18nApply === 'function') { try { srI18nApply(w); } catch (e) { } }
+  }
+
+  /* 사주도사 답 아래 단추 — 보관함 · 일기 · 복사 · 펼치기 */
+  function plainOf(html) {
+    var d = document.createElement('div');
+    d.innerHTML = String(html || '');
+    return String(d.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+  function onDosa(act, el, ev) {
+    var i = parseInt(el.getAttribute('data-i'), 10) || 0;
+    var list = chatLoad();
+    var m = list[i] || null;
+    if (act === 'expand') {
+      var th = document.getElementById('srs-thread');
+      if (th) th.classList.toggle('open');
+      el.textContent = th && th.classList.contains('open') ? '대화 접기 ⌃' : '대화 펼치기 ⌄';
+      ev.preventDefault();
+      return;
+    }
+    if (act === 'arch') {
+      if (!m) return;
+      var arch = [];
+      try { arch = JSON.parse(store(K.arch) || '[]'); } catch (e) { arch = []; }
+      arch.unshift({ q: m.q || '', t: m.t || '', h: m.h || '', k: m.k || '', at: nowISO() });
+      store(K.arch, JSON.stringify(arch.slice(0, 60)));
+      toast('보관함에 담았습니다'); ev.preventDefault(); return;
+    }
+    if (act === 'copy') {
+      if (!m) return;
+      copyText(plainOf(m.h), '복사했습니다'); ev.preventDefault(); return;
+    }
+    if (act === 'diary') {
+      if (!m) return;
+      SRS.draft = { date: todayStr(), title: (m.t || '오늘의 기록').slice(0, 40), text: plainOf(m.h).slice(0, 2000), mood: '', open: true, edit: '' };
+      paintHome(); flash('srs-diary'); toast('오늘의 일기에 담았습니다'); ev.preventDefault(); return;
+    }
+    ev.preventDefault();
+  }
+
+  /* ── 14. 내보내기 ────────────────────────────────────────────────── */
+  function openExpMenu() {
+    closeExpMenu();
+    var e = srFind(SR.sel);
+    var w = document.createElement('div');
+    w.className = 'sr-expwrap'; w.id = 'sr-expwrap';
+    w.innerHTML =
+      '<div class="sr-expmenu" role="dialog" aria-label="인쇄·내보내기">' +
+      '<div class="sr-expmenu-hd"><b>인쇄 · 내보내기</b><button type="button" class="sr-exp-x" data-exp-close="1" aria-label="닫기">✕</button></div>' +
+      '<div class="sr-expwho">' + esc(e ? (e.name || '이름 없음') : '사람을 먼저 고르십시오') + '</div>' +
+      '<button type="button" class="sr-ex" data-ex="print"><i>🖨</i><b>인쇄 / PDF 저장</b><em>종이·PDF로 깔끔하게</em></button>' +
+      '<button type="button" class="sr-ex" data-ex="png"><i>🖼</i><b>이미지(PNG) 저장</b><em>한 장 요약 카드 — 카톡 전송용</em></button>' +
+      '<button type="button" class="sr-ex" data-ex="html"><i>📄</i><b>HTML 파일로 저장</b><em>그림·표까지 그대로 담긴 파일</em></button>' +
+      '<button type="button" class="sr-ex" data-ex="txt"><i>📝</i><b>텍스트(.txt)로 저장</b><em>메모장에 붙일 수 있게</em></button>' +
+      '<button type="button" class="sr-ex" data-ex="md"><i>📑</i><b>마크다운(.md)으로 저장</b><em>노션·옵시디언에 붙이기</em></button>' +
+      '<button type="button" class="sr-ex" data-ex="copy"><i>📋</i><b>전체 내용 복사</b><em>카톡·메모에 붙여넣기</em></button>' +
+      '<button type="button" class="sr-ex" data-ex="share"><i>📤</i><b>공유하기</b><em>아이폰 공유 시트로 보내기</em></button>' +
+      '</div>';
+    document.body.appendChild(w);
+    w.addEventListener('click', function (ev) {
+      if (ev.target === w) { closeExpMenu(); return; }
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-ex]') : null;
+      if (!b) return;
+      var act = b.getAttribute('data-ex');
+      closeExpMenu();
+      if (act === 'print') doPrint();
+      else if (act === 'png') doPngCard();
+      else if (act === 'html') doHTML();
+      else if (act === 'txt') doTextFile(false);
+      else if (act === 'md') doTextFile(true);
+      else if (act === 'copy') doCopy();
+      else if (act === 'share') doShare();
+    });
+  }
+  function closeExpMenu() { var w = document.getElementById('sr-expwrap'); if (w && w.parentNode) w.parentNode.removeChild(w); }
+  function doPrint() {
+    var d = document.getElementById('sr-deep');
+    var was = d ? d.hasAttribute('open') : false;
+    if (d) d.setAttribute('open', '');
+    window.addEventListener('afterprint', function back() {
+      if (d && !was) d.removeAttribute('open');
+      window.removeEventListener('afterprint', back);
+    });
+    setTimeout(function () { window.print(); }, 60);
+  }
+  function doHTML() {
+    var el = document.getElementById('sr-main') || document.getElementById('panel-saju');
+    if (!el) return;
+    var css = '';
+    try {
+      var st = document.querySelectorAll('style');
+      for (var i = 0; i < st.length; i++) css += st[i].textContent;
+    } catch (e) { }
+    var e = srFind(SR.sel);
+    var html = '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>' +
+      esc((e && e.name) || '사주') + ' — 사주 간명</title><style>' + css + '</style></head><body>' + el.innerHTML + '</body></html>';
+    downloadFile(((e && e.name) || '사주') + '-사주간명.html', new Blob([html], { type: 'text/html;charset=utf-8' }));
+    toast('HTML 파일로 저장했습니다');
+  }
+  function reportText(md) {
+    return api({ mode: 'report', lang: LANG, md: !!md, state: stateOut(), home: homeOut() })
+      .then(function (r) { return r.html || ''; });
+  }
+  function doTextFile(md) {
+    reportText(md).then(function (txt) {
+      var e = srFind(SR.sel);
+      downloadFile(((e && e.name) || '사주') + (md ? '-사주간명.md' : '-사주간명.txt'),
+        new Blob([txt], { type: 'text/plain;charset=utf-8' }));
+      toast(md ? '마크다운으로 저장했습니다' : '텍스트로 저장했습니다');
+    }).catch(function (err) { toast(err.message || '내보내지 못했습니다', true); });
+  }
+  function doCopy() {
+    reportText(false).then(function (txt) {
+      copyText(txt, '사주 간명을 복사했습니다');
+    }).catch(function (err) { toast(err.message || '복사하지 못했습니다', true); });
+  }
+  function doShare() {
+    reportText(false).then(function (txt) {
+      var e = srFind(SR.sel);
+      if (navigator.share) { navigator.share({ title: ((e && e.name) || '사주') + ' — 사주 간명', text: txt }).catch(function () { }); }
+      else copyText(txt, '공유를 지원하지 않는 환경이라 복사했습니다');
+    }).catch(function (err) { toast(err.message || '공유하지 못했습니다', true); });
+  }
+  function copyText(txt, okMsg) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(function () { toast(okMsg || '복사했습니다'); }, function () { fallbackCopy(txt, okMsg); });
+        return;
+      }
+    } catch (e) { }
+    fallbackCopy(txt, okMsg);
+  }
+  function fallbackCopy(txt, okMsg) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = txt; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); ta.remove();
+      toast(okMsg || '복사했습니다');
+    } catch (e) { toast('복사하지 못했습니다 — 화면에서 길게 눌러 고르십시오', true); }
+  }
+  function downloadFile(name, blob) {
+    try {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { try { URL.revokeObjectURL(a.href); a.remove(); } catch (e) { } }, 1200);
+    } catch (e) { toast('저장하지 못했습니다', true); }
+  }
+  function doPngCard() {
+    var e = srFind(SR.sel);
+    if (!e) { toast('사람을 먼저 고르십시오', true); return; }
+    api({ mode: 'card', lang: LANG, state: stateOut(), home: homeOut() })
+      .then(function (r) {
+        var blob = svgToPng(r.svg, r.w || 1240, r.h || 1660);
+        blob.then(function (b) { downloadFile(((e.name || '사주')) + '-사주카드.png', b); toast('이미지(PNG)로 저장했습니다'); })
+          .catch(function () { toast('그림을 만들지 못했습니다', true); });
+      })
+      .catch(function (err) { toast(err.message || '그림을 만들지 못했습니다', true); });
+  }
+  function svgToPng(svg, w, h) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var cv = document.createElement('canvas');
+          cv.width = w; cv.height = h;
+          var ctx = cv.getContext('2d');
+          ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          cv.toBlob(function (b) { b ? resolve(b) : reject(new Error('blob')); }, 'image/png');
+        } catch (e) { reject(e); }
+      };
+      img.onerror = function () { reject(new Error('img')); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+  }
+  function srExport() {
+    var data = { kind: 'saju-roster', v: 1, at: nowISO(), list: SR.list.filter(function (x) { return !x.demo; }) };
+    downloadFile('사주명리-명단-' + todayStr().replace(/-/g, '') + '.json',
+      new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    toast('사주 명단 ' + data.list.length + '명을 JSON으로 내보냈습니다');
+  }
+  function importFile(f) {
+    if (!f) return;
+    var fr = new FileReader();
+    fr.onload = function () {
+      try {
+        var o = JSON.parse(String(fr.result || 'null'));
+        var lst = o && Array.isArray(o.list) ? o.list : (Array.isArray(o) ? o : null);
+        if (!lst) { toast('이 파일은 사주 명단이 아닙니다', true); return; }
+        var cur = SR.list.filter(function (x) { return !x.demo; });
+        var byId = {};
+        cur.forEach(function (x) { byId[x.id] = x; });
+        lst.forEach(function (x) {
+          var n = srNorm(x);
+          if (byId[n.id]) { var u = srNorm(Object.assign({}, byId[n.id], n)); byId[n.id] = u; }
+          else byId[n.id] = n;
+        });
+        SR.list = Object.keys(byId).map(function (k) { return byId[k]; });
+        srSave(); repaintBoth(); toast(lst.length + '명을 가져왔습니다');
+      } catch (e) { toast('가져오지 못했습니다 — JSON 파일인지 확인해 주십시오', true); }
+    };
+    fr.readAsText(f);
+  }
+
+  /* ── 15. 예시 사주 ───────────────────────────────────────────────── */
+  var DEMO = {
+    id: 'demo', demo: 1, name: '예시', rel: '지인', sex: '남', cal: '양',
+    date: '1990-05-15', hour: '10', min: '30', bplace: '서울'
+  };
+  function openDemo() {
+    srLoad();
+    var has = null;
+    for (var i = 0; i < SR.list.length; i++) if (SR.list[i].id === 'demo') has = SR.list[i];
+    if (!has) { SR.list.unshift(srNorm(DEMO)); has = SR.list[0]; }
+    SR.form = null; SR.edit = ''; SR.view = 'view';
+    SR.sel = 'demo'; SR.cmp = ''; SR.dw = null; SR.seun = null; SR.month = null; SR.rel = ''; SR.q = '';
+    paintPanel();
+  }
+  function closeDemo() {
+    SR.list = SR.list.filter(function (e) { return !e.demo; });
+    if (SR.sel === 'demo') SR.sel = SR.list.length ? SR.list[0].id : '';
+    SR.view = 'view'; SR.edit = ''; SR.cmp = '';
+    SR.dw = null; SR.seun = null; SR.month = null;
+    paintPanel();
+  }
+
+  /* ── 16. 언어 ────────────────────────────────────────────────────── */
+  function srLangSelSync() {
+    ['saju-lang', 'saju-lang-home'].forEach(function (sid) {
+      var sel = document.getElementById(sid);
+      if (!sel) return;
+      if (sel.value !== LANG) { try { sel.value = LANG; } catch (e) { } }
+      if (sel.value !== LANG) {
+        var opts = sel.options || [];
+        for (var i = 0; i < opts.length; i++) if (opts[i].value === LANG) opts[i].selected = true;
+      }
+    });
+  }
+  function setLang(code) {
+    code = (SR_LANGS.filter(function (x) { return x.v === code; }).length) ? code : 'ko';
+    LANG = code;
+    store(K.lang, code);
+    try { document.documentElement.lang = (code === 'zh-CN' ? 'zh-Hans' : code === 'zh-TW' ? 'zh-Hant' : code); } catch (e) { }
+    TR = {};
+    LAST.panel = ''; LAST.home = '';
+    try { showInstall(!isStandalone()); } catch (e) { }
+    repaintBoth();
+    var msg = { ko: '한국어로 봅니다', en: 'English mode', ja: '日本語で表示します', 'zh-CN': '已切换为简体中文', 'zh-TW': '已切換為繁體中文', vi: 'Đã chuyển sang tiếng Việt', es: 'Ahora en español', fr: 'Affichage en français' }[code] || '';
+    if (msg) toast(msg);
+  }
+
+  /* ── 17. 다국어 — 사전은 서버에 있습니다 ─────────────────────────── */
+  /* 번역이 필요한 문장만 모아 서버에 묻습니다. 사전 전체를 브라우저로
+     내려받지 않습니다. */
+  var I18N_SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, CODE: 1, PRE: 1, SELECT: 1, OPTION: 1, INPUT: 1 };
+  var I18N_INLINE = { B: 1, I: 1, EM: 1, STRONG: 1, S: 1, SMALL: 1, SPAN: 1, A: 1, BR: 1, U: 1, SUP: 1, SUB: 1, KBD: 1, CITE: 1, TIME: 1, SVG: 1, IMG: 1, MARK: 1, ABBR: 1 };
+  var TOKEN = '\u0001';
+  var PHRASES = ['Green · Teal · Fresh leaf', 'Red · Orange · Plum', 'Yellow · Beige · Ochre', 'White · Silver · Grey', 'Black · Navy · Deep blue',
+    '\\(In · Myo hours\\)', '\\(Sa · O hours\\)', '\\(Sin · Yu hours\\)', '\\(Hae · Ja · Chuk hours\\)'];
+  var ELRX = new RegExp('(?:' + PHRASES.join('|') + ')' +
+    '|(?:Wood|Fire|Earth|Metal|Water)\\s*\\([木火土金水]\\)' +
+    '|\\b(?:Wood|Fire|Earth|Metal|Water)\\b|\\d+(?:[.,]\\d+)?', 'g');
+
+  function isPacked() { return LANG !== 'ko' && LANG !== 'en'; }
+  function normTxt(s) { return String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function trLookup(s) {
+    if (Object.prototype.hasOwnProperty.call(TR, s)) return TR[s];
+    var n = normTxt(s);
+    if (n !== s && Object.prototype.hasOwnProperty.call(TR, n)) return TR[n];
+    if (n) {
+      var lo = n.charAt(0).toLowerCase() + n.slice(1);
+      if (Object.prototype.hasOwnProperty.call(TR, lo)) return TR[lo];
+      var up = n.charAt(0).toUpperCase() + n.slice(1);
+      if (Object.prototype.hasOwnProperty.call(TR, up)) return TR[up];
+    }
+    return null;
+  }
+  function maskText(t, elems) {
+    var out = String(t).replace(ELRX, function (m) { elems.push(m); return TOKEN + (elems.length - 1) + TOKEN; });
+    out = out.replace(/(hot or cold — )(running hot|a little warm|even|on the cool side|cold)/g, function (m, pre, v) { elems.push(v); return pre + TOKEN + (elems.length - 1) + TOKEN; });
+    out = out.replace(/(Dampness reads as )(water pools easily|some dampness|even|dries easily|very dry)/g, function (m, pre, v) { elems.push(v); return pre + TOKEN + (elems.length - 1) + TOKEN; });
+    return out;
+  }
+  function makeKey(el) {
+    var slots = [], elems = [], key = '', pieces = [], ok = true;
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i];
+      if (n.nodeType === 3) {
+        var t = n.nodeValue || '';
+        if (t.trim()) { key += maskText(t, elems); pieces.push(n); } else key += t;
+      } else if (n.nodeType === 1) {
+        var nm = n.nodeName;
+        if (nm === 'SELECT' || nm === 'OPTION' || nm === 'INPUT' || nm === 'BUTTON' || nm === 'TEXTAREA') { ok = false; continue; }
+        if (I18N_SKIP[nm]) continue;
+        key += '{' + slots.length + '}';
+        slots.push(n);
+      }
+    }
+    return { key: key, slots: slots, elems: elems, pieces: pieces, ok: ok };
+  }
+  function rebuildable(el) {
+    var kids = el.childNodes;
+    for (var i = 0; i < kids.length; i++) { var n = kids[i]; if (n.nodeType === 1 && !I18N_INLINE[n.nodeName]) return false; }
+    return true;
+  }
+  function collect(root, keys, texts) {
+    var kids = (root && root.childNodes) || [];
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i];
+      if (n.nodeType === 3) {
+        var v = String(n.nodeValue || '');
+        if (v.trim() && normTxt(v).length > 1) texts[normTxt(v)] = 1;
+        continue;
+      }
+      if (n.nodeType !== 1) continue;
+      if (I18N_SKIP[n.nodeName]) continue;
+      var mk = makeKey(n);
+      if (mk.key && mk.key.trim()) keys[mk.key] = 1;
+      collect(n, keys, texts);
+    }
+  }
+  var TR_PENDING = 0, TR_TIMER = null;
+  function i18nSoon() {
+    if (!isPacked()) return;
+    clearTimeout(TR_TIMER);
+    TR_TIMER = setTimeout(function () { i18nApply(); }, 30);
+  }
+  function i18nApply() {
+    if (!isPacked()) return;
+    var root = document.body;
+    var keys = {}, texts = {};
+    collect(root, keys, texts);
+    var needKeys = Object.keys(keys).filter(function (k) { return !Object.prototype.hasOwnProperty.call(TR, k); });
+    var needTexts = Object.keys(texts).filter(function (k) { return !Object.prototype.hasOwnProperty.call(TR, k); });
+    var missing = needKeys.concat(needTexts.filter(function (t) { return needKeys.indexOf(t) < 0; }));
+    if (!missing.length) { applyI18n(root); return; }
+    if (missing.length > 400) missing = missing.slice(0, 400);
+    TR_PENDING++;
+    api({ mode: 'tr', lang: LANG, keys: missing })
+      .then(function (r) {
+        var map = r.map || {};
+        Object.keys(map).forEach(function (k) { TR[k] = map[k]; });
+        /* 사전에 없는 문장은 빈 문자열로 표시해 다시 묻지 않습니다 */
+        missing.forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(TR, k)) TR[k] = ''; });
+        applyI18n(document.body);
+      })
+      .catch(function () { })
+      .then(function () { TR_PENDING--; });
+  }
+  function applyI18n(root) {
+    if (!isPacked() || !root) return;
+    applyNodes(root);
+    try { applyOptionText(root); } catch (e) { }
+  }
+  /* 선택 상자(option)의 글자도 그 언어로 — 값(value)은 그대로 둡니다 */
+  function applyOptionText(root) {
+    var opts = (root.querySelectorAll ? root.querySelectorAll('option') : []);
+    for (var i = 0; i < opts.length; i++) {
+      var o = opts[i], raw = o.textContent || '';
+      if (!raw || !raw.trim()) continue;
+      if (o.__i18nSrc === raw) continue;
+      var hit = trLookup(normTxt(raw));
+      if (hit && hit !== raw) o.textContent = hit;
+      o.__i18nSrc = o.textContent;
+    }
+  }
+  function applyNodes(el) {
+    if (!el || el.nodeType !== 1 || I18N_SKIP[el.nodeName]) return;
+    var kids = el.childNodes;
+    for (var j = 0; j < kids.length; j++) {
+      var c = kids[j];
+      if (c.nodeType === 1) { applyAttrs(c); if (!I18N_SKIP[c.nodeName]) applyNodes(c); }
+    }
+    var mk = makeKey(el);
+    if (mk.slots.length === 0 && mk.elems.length === 0) { applyLeaf(el); return; }
+    var tr = trLookup(mk.key);
+    if (tr == null || tr === '') { applyLeaf(el); return; }
+    if (!mk.ok || !rebuildable(el)) { applyLeaf(el); return; }
+    var html = String(tr).replace(/\{(\d+)\}/g, function (m, i) { var node = mk.slots[+i]; return node ? node.outerHTML : ''; })
+      .replace(new RegExp(TOKEN + '(\\d+)' + TOKEN, 'g'), function (m, i) {
+        var raw = mk.elems[+i] || '';
+        var out = trLookup(raw);
+        return (out == null || out === '' ? raw : out).replace(/[&<>]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]; });
+      });
+    if (el.__i18nHTML === LANG + '\u0000' + html) return;
+    el.__i18nHTML = LANG + '\u0000' + html;
+    el.innerHTML = html;
+  }
+  function applyLeaf(el) {
+    var kids = el.childNodes;
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i];
+      if (n.nodeType !== 3) continue;
+      var raw = n.nodeValue;
+      if (!raw || !raw.trim()) continue;
+      var hit = trLookup(normTxt(raw));
+      if (hit && hit !== raw) n.nodeValue = hit;
+    }
+  }
+  function applyAttrs(el) {
+    if (!el || !el.getAttribute) return;
+    ['title', 'aria-label', 'placeholder', 'alt'].forEach(function (a) {
+      var v = el.getAttribute(a);
+      if (!v || !v.trim()) return;
+      var out = trLookup(normTxt(v));
+      if (out && out !== v) el.setAttribute(a, out);
+    });
+  }
+  function applyOptions() {
+    var opts = document.querySelectorAll ? document.querySelectorAll('option') : [];
+    return opts;
+  }
+
+  /* ── 18. 홈 화면에 추가(PWA) ─────────────────────────────────────── */
+  var INSTALL = null;
+  /* 안내 문구 — 8개 언어 (화면 문구) */
+  var PWA_TXT = {
+    ko: { btn: '📲 홈 화면에 바로 추가', title: '📲 홈 화면에 추가', kakao: '지금은 카톡 안에서 열려 있습니다. 오른쪽 위 ⋮ → 다른 브라우저로 열기 로 사파리·크롬에서 연 뒤 아래 순서대로 해 주십시오.', ios1: '공유 단추', ios1d: '사파리 아래 가운데의 공유 단추를 누릅니다', ios2: '홈 화면에 추가', ios2d: '목록을 내려 「홈 화면에 추가」를 고릅니다', ios3: '추가', ios3d: '오른쪽 위 「추가」를 누르면 끝', and1: '브라우저 메뉴', and1d: '크롬·삼성 인터넷 오른쪽 위 메뉴를 엽니다', and2: '홈 화면에 추가 / 앱 설치', and2d: '메뉴에서 고릅니다', and3: '설치', and3d: '「설치」를 누르면 끝', fine: '한 번 추가해 두면 아이콘만 눌러 바로 열립니다 — 카톡을 다시 찾지 않으셔도 됩니다.', pk: '피클 앱이 있으면 초대를 받아 그 안에서 쓰시고, 없으면 이 페이지를 홈 화면에 추가해 두십시오.' },
+    en: { btn: '📲 Add to Home Screen', title: '📲 Add to Home Screen', kakao: 'You are inside KakaoTalk. Tap ⋮ at the top right → Open in another browser, then follow the steps below.', ios1: 'Share button', ios1d: 'Tap Share at the bottom of Safari', ios2: 'Add to Home Screen', ios2d: 'Scroll the list and choose “Add to Home Screen”', ios3: 'Add', ios3d: 'Tap “Add” at the top right', and1: 'Browser menu', and1d: 'Open the menu at the top right of Chrome or Samsung Internet', and2: 'Add to Home screen / Install app', and2d: 'Choose it from the menu', and3: 'Install', and3d: 'Tap “Install”', fine: 'Once added, one tap on the icon opens it — no need to find it in the chat again.', pk: 'If you use the Pickle app, accept the invitation and use it there. If not, add this page to your home screen.' },
+    ja: { btn: '📲 ホーム画面に追加', title: '📲 ホーム画面に追加', kakao: 'いまカカオトークの中で開いています。右上の ⋮ →「他のブラウザで開く」で Safari・Chrome から開いてから、下の順に進めてください。', ios1: '共有ボタン', ios1d: 'Safari 下中央の共有ボタンを押します', ios2: 'ホーム画面に追加', ios2d: '一覧を下げて「ホーム画面に追加」を選びます', ios3: '追加', ios3d: '右上の「追加」を押すと完了です', and1: 'ブラウザのメニュー', and1d: 'Chrome・Samsung Internet の右上メニューを開きます', and2: 'ホーム画面に追加 / アプリをインストール', and2d: 'メニューから選びます', and3: 'インストール', and3d: '「インストール」を押すと完了です', fine: '一度追加すれば、アイコンを押すだけで開きます。チャットを探す必要はありません。', pk: 'Pickle アプリをお使いの方は招待を受けてそちらで、お持ちでない方はこのページをホーム画面に追加してください。' },
+    'zh-CN': { btn: '📲 添加到主屏幕', title: '📲 添加到主屏幕', kakao: '当前在 KakaoTalk 中打开。请点右上角 ⋮ → 用其他浏览器打开，然后在 Safari 或 Chrome 中按下面的步骤操作。', ios1: '分享按钮', ios1d: '点 Safari 底部中间的分享按钮', ios2: '添加到主屏幕', ios2d: '向下滑动列表，选择“添加到主屏幕”', ios3: '添加', ios3d: '点右上角“添加”即可', and1: '浏览器菜单', and1d: '打开 Chrome 或三星浏览器右上角的菜单', and2: '添加到主屏幕 / 安装应用', and2d: '在菜单中选择', and3: '安装', and3d: '点“安装”即可', fine: '添加后点图标即可打开，不必再到聊天里寻找。', pk: '使用 Pickle 应用的话，请接受邀请在应用中使用；没有的话，请把本页添加到主屏幕。' },
+    'zh-TW': { btn: '📲 加入主畫面', title: '📲 加入主畫面', kakao: '目前在 KakaoTalk 中開啟。請點右上角 ⋮ → 用其他瀏覽器開啟，然後在 Safari 或 Chrome 中依下列步驟操作。', ios1: '分享按鈕', ios1d: '點 Safari 底部中間的分享按鈕', ios2: '加入主畫面', ios2d: '向下滑動清單，選擇「加入主畫面」', ios3: '加入', ios3d: '點右上角「加入」即可', and1: '瀏覽器選單', and1d: '開啟 Chrome 或三星瀏覽器右上角的選單', and2: '加入主畫面 / 安裝應用程式', and2d: '在選單中選擇', and3: '安裝', and3d: '點「安裝」即可', fine: '加入後點圖示即可開啟，不必再到聊天裡尋找。', pk: '使用 Pickle 應用程式的話，請接受邀請在應用程式中使用；沒有的話，請把本頁加入主畫面。' },
+    vi: { btn: '📲 Thêm vào màn hình chính', title: '📲 Thêm vào màn hình chính', kakao: 'Bạn đang mở trong KakaoTalk. Nhấn ⋮ ở góc trên bên phải → Mở bằng trình duyệt khác, rồi làm theo các bước bên dưới.', ios1: 'Nút chia sẻ', ios1d: 'Nhấn nút chia sẻ ở giữa phía dưới Safari', ios2: 'Thêm vào màn hình chính', ios2d: 'Kéo danh sách và chọn “Thêm vào màn hình chính”', ios3: 'Thêm', ios3d: 'Nhấn “Thêm” ở góc trên bên phải', and1: 'Menu trình duyệt', and1d: 'Mở menu ở góc trên bên phải Chrome hoặc Samsung Internet', and2: 'Thêm vào màn hình chính / Cài ứng dụng', and2d: 'Chọn mục này trong menu', and3: 'Cài đặt', and3d: 'Nhấn “Cài đặt”', fine: 'Sau khi thêm, chỉ cần nhấn biểu tượng là mở ngay — không phải tìm lại trong trò chuyện.', pk: 'Nếu bạn dùng ứng dụng Pickle, hãy nhận lời mời và dùng trong đó. Nếu không, hãy thêm trang này vào màn hình chính.' },
+    es: { btn: '📲 Añadir a la pantalla de inicio', title: '📲 Añadir a la pantalla de inicio', kakao: 'Está abierto dentro de KakaoTalk. Pulsa ⋮ arriba a la derecha → Abrir en otro navegador y sigue los pasos de abajo.', ios1: 'Botón Compartir', ios1d: 'Pulsa Compartir en la parte inferior de Safari', ios2: 'Añadir a pantalla de inicio', ios2d: 'Desplaza la lista y elige «Añadir a pantalla de inicio»', ios3: 'Añadir', ios3d: 'Pulsa «Añadir» arriba a la derecha', and1: 'Menú del navegador', and1d: 'Abre el menú arriba a la derecha de Chrome o Samsung Internet', and2: 'Añadir a pantalla de inicio / Instalar aplicación', and2d: 'Elige esa opción en el menú', and3: 'Instalar', and3d: 'Pulsa «Instalar»', fine: 'Una vez añadido, se abre con un toque en el icono: no hace falta buscarlo en el chat.', pk: 'Si usas la app Pickle, acepta la invitación y úsala allí. Si no, añade esta página a la pantalla de inicio.' },
+    fr: { btn: '📲 Ajouter à l’écran d’accueil', title: '📲 Ajouter à l’écran d’accueil', kakao: 'La page est ouverte dans KakaoTalk. Touchez ⋮ en haut à droite → Ouvrir dans un autre navigateur, puis suivez les étapes ci-dessous.', ios1: 'Bouton Partager', ios1d: 'Touchez Partager en bas de Safari', ios2: 'Sur l’écran d’accueil', ios2d: 'Faites défiler la liste et choisissez « Sur l’écran d’accueil »', ios3: 'Ajouter', ios3d: 'Touchez « Ajouter » en haut à droite', and1: 'Menu du navigateur', and1d: 'Ouvrez le menu en haut à droite de Chrome ou Samsung Internet', and2: 'Ajouter à l’écran d’accueil / Installer l’application', and2d: 'Choisissez cette option', and3: 'Installer', and3d: 'Touchez « Installer »', fine: 'Une fois ajouté, un seul toucher sur l’icône l’ouvre — plus besoin de le chercher dans la messagerie.', pk: 'Si vous avez l’application Pickle, acceptez l’invitation et utilisez-la là-bas. Sinon, ajoutez cette page à votre écran d’accueil.' }
+  };
+  function pwaTxt() { return PWA_TXT[LANG] || PWA_TXT.ko; }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); INSTALL = e; showInstall(true);
+  });
+  window.addEventListener('appinstalled', function () { INSTALL = null; showInstall(false); toast(LANG === 'ko' ? '홈 화면에 추가했습니다' : 'Added to your home screen'); });
+  function isStandalone() {
+    try { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; } catch (e) { return false; }
+  }
+  function showInstall(on) {
+    var b = document.getElementById('pwa-install');
+    if (!b) return;
+    b.textContent = pwaTxt().btn;
+    b.hidden = !on || isStandalone();
+  }
+  function installTap() {
+    if (INSTALL) {
+      INSTALL.prompt();
+      INSTALL.userChoice.then(function () { INSTALL = null; showInstall(false); }).catch(function () { });
+      return;
+    }
+    openInstallSheet();
+  }
+  function openInstallSheet() {
+    var T = pwaTxt();
+    var ua = navigator.userAgent || '';
+    var ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var kakao = /KAKAOTALK/i.test(ua);
+    var body =
+      '<div class="pwa-sheet" role="dialog" aria-label="' + esc(T.title) + '">' +
+      '<div class="pwa-sheet-hd"><b>' + esc(T.title) + '</b><button type="button" class="pwa-x" data-pwa-close="1" aria-label="close">✕</button></div>' +
+      (kakao ? '<p class="pwa-note">' + esc(T.kakao) + '</p>' : '') +
+      (ios
+        ? '<ol class="pwa-steps"><li><span class="pwa-ic">□↑</span><div><b>' + esc(T.ios1) + '</b><em>' + esc(T.ios1d) + '</em></div></li>' +
+        '<li><span class="pwa-ic">＋</span><div><b>' + esc(T.ios2) + '</b><em>' + esc(T.ios2d) + '</em></div></li>' +
+        '<li><span class="pwa-ic">✓</span><div><b>' + esc(T.ios3) + '</b><em>' + esc(T.ios3d) + '</em></div></li></ol>'
+        : '<ol class="pwa-steps"><li><span class="pwa-ic">⋮</span><div><b>' + esc(T.and1) + '</b><em>' + esc(T.and1d) + '</em></div></li>' +
+        '<li><span class="pwa-ic">＋</span><div><b>' + esc(T.and2) + '</b><em>' + esc(T.and2d) + '</em></div></li>' +
+        '<li><span class="pwa-ic">✓</span><div><b>' + esc(T.and3) + '</b><em>' + esc(T.and3d) + '</em></div></li></ol>') +
+      '<p class="pwa-fine">' + esc(T.fine) + '</p>' +
+      '<p class="pwa-pk">☯ ' + esc(T.pk) + '</p>' +
+      '</div>';
+    var w = document.createElement('div');
+    w.className = 'pwa-wrap'; w.id = 'pwa-wrap'; w.innerHTML = body;
+    document.body.appendChild(w);
+    w.addEventListener('click', function (ev) {
+      if (ev.target === w || (ev.target.closest && ev.target.closest('[data-pwa-close]'))) closeInstallSheet();
+    });
+  }
+  function closeInstallSheet() { var w = document.getElementById('pwa-wrap'); if (w && w.parentNode) w.parentNode.removeChild(w); }
+
+  /* ── 19. 부팅 ────────────────────────────────────────────────────── */
+  function boot() {
+    try { var l = localStorage.getItem(K.lang); if (l && SR_LANGS.filter(function (x) { return x.v === l; }).length) LANG = l; } catch (e) { }
+    try { document.documentElement.lang = (LANG === 'zh-CN' ? 'zh-Hans' : LANG === 'zh-TW' ? 'zh-Hant' : LANG); } catch (e) { }
+    srLoad();
+    diaryLoad(); chatLoad();
+    try { SRS.self = store(K.self) || ''; } catch (e) { }
+    try { SRS.seen = store(K.born) || ''; if (!SRS.seen) { store(K.born, todayStr()); SRS.seen = todayStr(); } } catch (e) { }
+
+    /* 홈 자리 만들기 — 원래 앱과 같은 위치(패널 위) */
+    var app = document.getElementById('app-root');
+    if (app && !document.getElementById('srs-home')) {
+      var host = document.createElement('div');
+      host.id = 'srs-home';
+      app.insertBefore(host, app.firstChild);
+      document.body.classList.add('srs-on');
+      var col = document.querySelector('.col-in');
+      if (col && !col.querySelector('.srs-sheet-bar')) {
+        var bar = document.createElement('div');
+        bar.className = 'srs-sheet-bar';
+        bar.innerHTML = '<b>☯ 운명 심화분석 · 명단</b><button type="button" class="srs-x" data-srs-close="1">닫고 홈으로</button>';
+        col.insertBefore(bar, col.firstChild);
+      }
+    }
+    /* 닫기 손짓 */
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (t && t.closest && t.closest('[data-srs-close]')) { sheetOpen(false); ev.preventDefault(); }
+    });
+    /* 설치 단추 — 홈·만세력 어느 화면에서도 보이게 띄웁니다 */
+    var ib = document.getElementById('pwa-install');
+    if (ib) {
+      ib.textContent = pwaTxt().btn;
+      ib.classList.add('pwa-float');
+      if (ib.parentNode !== document.body) document.body.appendChild(ib);
+      ib.addEventListener('click', installTap);
+    }
+    showInstall(!isStandalone());
+
+    repaintBoth();
+  }
+
+  /* 문서 손짓 */
+  document.addEventListener('click', onClick);
+  document.addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (!t || !t.id) return;
+    if (t.id === 'sr-q') { SR.q = String(t.value || ''); clearTimeout(onClick._q); onClick._q = setTimeout(function () { paintPanel(); }, 260); return; }
+    if (t.id === 'sr-f-placeq') { clearTimeout(onClick._c); onClick._c = setTimeout(citySearch, 120); return; }
+    if (t.id === 'sr-f-y') { formDate(); return; }
+  });
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (!t) return;
+    if (t.id === 'saju-lang' || t.id === 'saju-lang-home') { setLang(t.value); return; }
+    if (t.id === 'sr-file') { importFile(t.files && t.files[0]); t.value = ''; return; }
+    if (t.id === 'sr-f-place') {
+      SR.placeManual = true;
+      var row = null;
+      try { row = (window.SAJU_PLACES || {})[t.value]; } catch (e) { row = null; }
+      if (row) {
+        var le = document.getElementById('sr-f-lon'), te = document.getElementById('sr-f-tz');
+        if (le) le.value = String(row[1]);
+        if (te) te.value = row[2] || 'Asia/Seoul';
+      }
+      return;
+    }
+    if (t.id === 'sr-f-tz') { SR.placeManual = true; return; }
+    if (t.id === 'sr-f-rel') { var rw = document.getElementById('sr-f-relcw'); if (rw) rw.style.display = (t.value === '기타') ? '' : 'none'; return; }
+    if (t.id === 'sr-memo-ta') { if (SR.sel) srUpdate(SR.sel, { memo: t.value }); return; }
+    if (t.id === 'sr-f-cal') {
+      /* 양/음력 — 고른 대로 폼을 다시 그립니다(입력값은 SR.form 에 보관) */
+      SR.form = Object.assign({}, SR.form || {}, {
+        name: gv('sr-f-name'), rel: gv('sr-f-rel'), relCustom: gv('sr-f-relc'), sex: gv('sr-f-sex'),
+        cal: t.value, date: formDate(), leap: gv('sr-f-leap'), hour: gv('sr-f-hour'), min: gv('sr-f-min'),
+        bplace: gv('sr-f-place'), blon: gv('sr-f-lon'), btz: gv('sr-f-tz'), sajuManual: gv('sr-f-saju'), memo: gv('sr-f-memo')
+      });
+      paintForm(); return;
+    }
+    if (t.id === 'sr-f-y' || t.id === 'sr-f-m' || t.id === 'sr-f-d') { formDate(); return; }
+  });
+  document.addEventListener('keydown', function (ev) {
+    var t = ev.target;
+    if (!t || !t.id) return;
+    if (ev.key === 'Escape') { closeExpMenu(); closeInstallSheet(); closeAllList(); return; }
+    if (ev.key === 'Enter' && t.id === 'srs-ask-in') { ev.preventDefault(); askDosa(t.value); return; }
+    var m = /^sr-qa-(easy|deep)-in$/.exec(t.id);
+    if (ev.key === 'Enter' && m) { ev.preventDefault(); askQa(m[1], t.value); return; }
+    if (ev.key === 'Enter' && t.id === 'sr-gn-in') { ev.preventDefault(); askGn(t.value); return; }
+  });
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  /* 바깥에서 쓰는 문 */
+  window.SAJU = {
+    paint: repaintBoth, panel: paintPanel, detail: paintDetail, home: paintHome,
+    lang: function () { return LANG; }, setLang: setLang,
+    state: function () { return SR; }, home_state: function () { return SRS; }
+  };
+})();

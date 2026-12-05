@@ -1,0 +1,34 @@
+# 44차 — 빌드 원본·사전·검사 도구는 저장소 밖(작업실)에만 둡니다
+_build/
+_build/__pycache__/
+*.pyc
+screens/
+_build/probe*.py
+_build/access_code.local.txt
+_build/raw/
+_build/imgtest/
+_build/sheet_*.png
+_build/hanja_nodes.json
+_build/page_text.txt
+
+# 검사용 스크립트 — 개인 사주로 돌리는 개발 스크립트라 저장소에 올리지 않습니다
+# (궁통보감 120격 전수 검사는 개인 사주를 쓰지 않으므로 함께 올립니다)
+_build/test_*.py
+!_build/test_johu120.py
+!_build/test_gate.py
+
+# 피클 미니앱 id — 공개 저장소에 적지 않습니다
+_build/miniapp.id.local.txt
+
+# 32차 — 검사용으로 뜬 화면 글자 지도(수 MB, 다시 만들 수 있음)
+_build/i18n/ko_paths32*.json
+_build/i18n/missing32*.json
+
+# 38차 — 다국어 전환 검사 스크립트(개인 생년월일로 돌림) — 저장소에 올리지 않습니다
+_build/sweep_*.py
+_build/verify_*.py
+_build/repro_*.py
+_build/repro35_*.py
+_build/repro/
+_build/verify/
+_build/final_shots.py
