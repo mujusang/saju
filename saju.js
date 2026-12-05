@@ -1331,7 +1331,27 @@
     }
     showInstall(!isStandalone());
 
+    try { swBoot(); } catch (e) { }
     initStore(function () { repaintBoth(); });
+  }
+
+  /* 홈 화면 앱(PWA) — sw.js 등록. 새 배포는 network-first 로 다음 열람에 자동 반영됩니다. */
+  function swBoot() {
+    if (!('serviceWorker' in navigator)) return;
+    try {
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        try { reg.update(); } catch (e) { }
+        reg.addEventListener('updatefound', function () {
+          var w = reg.installing;
+          if (!w) return;
+          w.addEventListener('statechange', function () {
+            if (w.state === 'installed' && navigator.serviceWorker.controller) {
+              toast(LANG === 'ko' ? '새 화면이 준비되었습니다 — 앱을 다시 열면 적용됩니다' : 'A new version is ready — reopen the app to apply');
+            }
+          });
+        });
+      }).catch(function () { });
+    } catch (e) { }
   }
 
   /* 문서 손짓 */
