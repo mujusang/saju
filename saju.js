@@ -72,6 +72,23 @@
     try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; }
   }
   function unstore(k) { try { localStorage.removeItem(k); } catch (e) { } }
+  /* 확인 — 미니앱 화면에는 브라우저 confirm() 창이 없으므로 직접 그립니다 */
+  function askConfirm(msg, okLabel) {
+    return new Promise(function (resolve) {
+      var w = document.createElement('div');
+      w.className = 'pwa-wrap'; w.id = 'ask-wrap';
+      w.innerHTML = '<div class="pwa-sheet ask-sheet" role="dialog"><p class="ask-msg">' + esc(msg) + '</p>' +
+        '<div class="ask-bt"><button type="button" class="btn mini" data-ask="0">취소</button>' +
+        '<button type="button" class="btn primary" data-ask="1">' + esc(okLabel || '계속') + '</button></div></div>';
+      document.body.appendChild(w);
+      var done = function (v) { try { w.parentNode && w.parentNode.removeChild(w); } catch (e) { } resolve(v); };
+      w.addEventListener('click', function (ev) {
+        if (ev.target === w) { done(false); return; }
+        var b = ev.target.closest ? ev.target.closest('[data-ask]') : null;
+        if (b) done(b.getAttribute('data-ask') === '1');
+      });
+    });
+  }
   function flash(id) { var el = document.getElementById(id); if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { } } }
 
   /* ── 3. 저장소 ───────────────────────────────────────────────────── */
@@ -101,7 +118,33 @@
       at: o.at || nowISO(), updated: o.updated || o.at || nowISO()
     };
   }
+  /* 미니앱은 명단을 백엔드가 사람(X-User)마다 따로 보관합니다.
+     공용 localStorage 에 두면 함께 쓰는 사람에게 그대로 보입니다. */
+  var SKEY = 'saju_session_roster_v1';
+  var STORE = { mode: 'local', touched: false };   /* local | server | session */
+  function storeShape() {
+    return { v: 1, list: SR.list.filter(function (x) { return !x.demo; }), at: nowISO(), secret_hide: SR.hideSecret ? '1' : '0' };
+  }
+  function storeApply(o) {
+    if (!o || typeof o !== 'object') return false;
+    if (Array.isArray(o.list)) SR.list = o.list.map(srNorm);
+    if (o.secret_hide !== undefined && o.secret_hide !== null && o.secret_hide !== '')
+      SR.hideSecret = (String(o.secret_hide) !== '0');
+    SR.loaded = true; srFixSel();
+    return true;
+  }
+  function sessionLoad() {
+    try { var raw = sessionStorage.getItem(SKEY); return raw ? storeApply(JSON.parse(raw)) : false; } catch (e) { return false; }
+  }
+  function sessionSave() {
+    try { sessionStorage.setItem(SKEY, JSON.stringify(storeShape())); return true; } catch (e) { return false; }
+  }
   function srLoad() {
+    if (IS_MINI) {
+      if (!SR.loaded && !sessionLoad()) SR.loaded = true;
+      srFixSel();
+      return;
+    }
     var raw = null;
     try { raw = localStorage.getItem(K.roster); } catch (e) { raw = null; }
     try {
@@ -118,9 +161,40 @@
   }
   function srSave() {
     srFixSel();
+    if (IS_MINI) {
+      STORE.touched = true;
+      if (STORE.mode !== 'server') { sessionSave(); return true; }
+      fetch('api/roster', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+        body: JSON.stringify(storeShape())
+      }).then(function (r) { if (!r || !r.ok) throw new Error('http'); return r.json(); })
+        .then(function (o) { if (!o || o.ok === false) throw new Error('bad'); })
+        .catch(function () { sessionSave(); toast('저장이 서버에 닿지 않아 이 화면에서만 유지됩니다', true); });
+      return true;
+    }
     try { localStorage.setItem(K.roster, JSON.stringify({ v: 1, list: SR.list.filter(function (x) { return !x.demo; }), at: nowISO() })); }
     catch (e) { toast('사주 명단을 저장하지 못했습니다 — 저장 공간을 확인해 주십시오', true); return false; }
     return true;
+  }
+  /* 첫 저장소 결정 — 서버가 답하면 서버 모드, 아니면 세션 모드 */
+  function initStore(done) {
+    if (!IS_MINI) { STORE.mode = 'local'; done(); return; }
+    var fired = false;
+    var fin = function () { if (fired) return; fired = true; done(); };
+    var ctl = null, tm = null;
+    try { if (AbortController) { ctl = new AbortController(); tm = setTimeout(function () { try { ctl.abort(); } catch (e) { } }, 5000); } } catch (e) { }
+    setTimeout(fin, 6000);
+    fetch('api/roster', { credentials: 'same-origin', cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r || !r.ok) throw new Error('http'); return r.json(); })
+      .then(function (o) {
+        if (tm) clearTimeout(tm);
+        if (!o || o.ok === false) throw new Error('bad');
+        STORE.mode = 'server';
+        if (STORE.touched) srSave();
+        else storeApply(o);
+        if (fired) repaintBoth(); else fin();
+      })
+      .catch(function () { if (tm) clearTimeout(tm); STORE.mode = 'session'; if (!SR.loaded) srLoad(); fin(); });
   }
   function srFind(id) { for (var i = 0; i < SR.list.length; i++) if (SR.list[i].id === id) return SR.list[i]; return null; }
   function srAdd(o) {
@@ -351,14 +425,20 @@
     if (act === 'save') { saveForm(); return; }
     if (act === 'del') {
       var e1 = srFind(id); if (!e1) return;
-      if (!window.confirm('「' + (e1.name || '이름 없음') + '」을(를) 사주 명단에서 지웁니다. 되돌릴 수 없습니다. 계속할까요?')) return;
-      srDelete(id); SR.view = 'view'; repaintBoth(); toast('명단에서 지웠습니다'); return;
+      askConfirm('「' + (e1.name || '이름 없음') + '」을(를) 사주 명단에서 지웁니다. 되돌릴 수 없습니다. 계속할까요?', '지우기').then(function (ok) {
+        if (!ok) return;
+        srDelete(id); SR.view = 'view'; repaintBoth(); toast('명단에서 지웠습니다');
+      });
+      return;
     }
     if (act === 'hour') {
       var hh = parseInt(el.getAttribute('data-h'), 10);
       var e2 = srFind(SR.sel); if (!e2) return;
-      if (!window.confirm(pad2(hh) + '시 시진으로 확정하고 저장할까요? (생시를 ' + pad2(hh) + '시로 바꿉니다)')) return;
-      srUpdate(e2.id, { hour: hh }); SR.dw = null; SR.seun = null; repaintBoth(); toast(pad2(hh) + '시로 확정했습니다'); return;
+      askConfirm(pad2(hh) + '시 시진으로 확정하고 저장할까요? (생시를 ' + pad2(hh) + '시로 바꿉니다)', '확정').then(function (ok) {
+        if (!ok) return;
+        srUpdate(e2.id, { hour: hh }); SR.dw = null; SR.seun = null; repaintBoth(); toast(pad2(hh) + '시로 확정했습니다');
+      });
+      return;
     }
     if (act === 'memosave') {
       var ta = document.getElementById('sr-memo-ta');
@@ -441,7 +521,9 @@
     if (act === 'allpick') { var id = el.getAttribute('data-id'); if (id) { SR.sel = id; SR.view = 'view'; closeAllList(); repaintBoth(); } return true; }
     if (act === 'alldel') {
       var id2 = el.getAttribute('data-id'); var e3 = srFind(id2);
-      if (e3 && window.confirm('「' + (e3.name || '이름 없음') + '」을(를) 지웁니다. 되돌릴 수 없습니다.')) { srDelete(id2); openAllList(); paintPanel(); }
+      if (e3) askConfirm('「' + (e3.name || '이름 없음') + '」을(를) 지웁니다. 되돌릴 수 없습니다.', '지우기').then(function (ok) {
+        if (ok) { srDelete(id2); openAllList(); paintPanel(); }
+      });
       return true;
     }
     if (act === 'deep') { SR.deep = true; var d = document.getElementById('sr-deep'); if (d) d.open = true; flash('sr-deep'); return true; }
@@ -638,9 +720,11 @@
   }
   function diaryDel(id) {
     diaryLoad();
-    if (!window.confirm('이 기록을 지웁니다. 되돌릴 수 없습니다.')) return;
-    SRS.diary.list = (SRS.diary.list || []).filter(function (x) { return x.id !== id; });
-    diarySaveStore(); paintHome(); flash('srs-diary');
+    askConfirm('이 기록을 지웁니다. 되돌릴 수 없습니다.', '지우기').then(function (ok) {
+      if (!ok) return;
+      SRS.diary.list = (SRS.diary.list || []).filter(function (x) { return x.id !== id; });
+      diarySaveStore(); paintHome(); flash('srs-diary');
+    });
   }
 
   /* ── 12. 사주도사 대화 ───────────────────────────────────────────── */
@@ -842,13 +926,33 @@
     fallbackCopy(txt, okMsg);
   }
   function fallbackCopy(txt, okMsg) {
+    var ok = false;
     try {
       var ta = document.createElement('textarea');
       ta.value = txt; ta.style.position = 'fixed'; ta.style.left = '-9999px';
       document.body.appendChild(ta); ta.select();
-      document.execCommand('copy'); ta.remove();
-      toast(okMsg || '복사했습니다');
-    } catch (e) { toast('복사하지 못했습니다 — 화면에서 길게 눌러 고르십시오', true); }
+      ok = document.execCommand('copy'); ta.remove();
+    } catch (e) { ok = false; }
+    if (ok) { toast(okMsg || '복사했습니다'); return; }
+    showCopySheet(txt);
+  }
+  /* 복사가 막힌 화면(피클 앱·일부 브라우저) — 글을 그대로 띄워 골라 복사하게 */
+  function showCopySheet(txt) {
+    var w = document.createElement('div');
+    w.className = 'pwa-wrap'; w.id = 'copy-wrap';
+    w.innerHTML = '<div class="pwa-sheet copy-sheet" role="dialog">' +
+      '<div class="pwa-sheet-hd"><b>복사할 글</b><button type="button" class="pwa-x" data-copy-close="1" aria-label="close">✕</button></div>' +
+      '<p class="pwa-fine">아래 글을 길게 눌러 전체를 고른 뒤 복사해 주십시오.</p>' +
+      '<textarea class="copy-ta" readonly rows="12">' + esc(txt) + '</textarea>' +
+      '<div class="ask-bt"><button type="button" class="btn primary" data-copy-all="1">전체 선택</button></div></div>';
+    document.body.appendChild(w);
+    w.addEventListener('click', function (ev) {
+      if (ev.target === w || (ev.target.closest && ev.target.closest('[data-copy-close]'))) { w.parentNode.removeChild(w); return; }
+      if (ev.target.closest && ev.target.closest('[data-copy-all]')) {
+        var ta = w.querySelector('.copy-ta');
+        if (ta) { ta.focus(); ta.select(); }
+      }
+    });
   }
   function downloadFile(name, blob) {
     try {
@@ -1227,7 +1331,7 @@
     }
     showInstall(!isStandalone());
 
-    repaintBoth();
+    initStore(function () { repaintBoth(); });
   }
 
   /* 문서 손짓 */
