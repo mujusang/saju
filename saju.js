@@ -1337,6 +1337,7 @@
 
   /* 홈 화면 앱(PWA) — sw.js 등록. 새 배포는 network-first 로 다음 열람에 자동 반영됩니다. */
   function swBoot() {
+    if (IS_MINI) return;                       /* 미니앱에는 sw.js 가 없습니다 */
     if (!('serviceWorker' in navigator)) return;
     try {
       navigator.serviceWorker.register('sw.js').then(function (reg) {
