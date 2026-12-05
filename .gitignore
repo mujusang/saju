@@ -32,3 +32,7 @@ _build/repro35_*.py
 _build/repro/
 _build/verify/
 _build/final_shots.py
+
+# 44차 — 옛 시제품·기획 문서는 저장소에 두지 않습니다
+proto/
+docs/
