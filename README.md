@@ -6,6 +6,7 @@ https://mujusang.github.io/saju/
 
 - `index.html` — 화면 틀·스타일
 - `saju.js` — 화면을 그리고 손짓을 처리하는 코드 (계산 없음)
+- `cloud.js` — 서울 서버 보관(이메일 로그인·암호화·동기화)
 - `assets/` — 아이콘·물상 그림
 - `manifest.webmanifest` · `sw.js` — 홈 화면 앱(PWA)
 
@@ -13,7 +14,15 @@ https://mujusang.github.io/saju/
 (`POST https://tygoqtirwodclwdnyfaw.supabase.co/functions/v1/chart`)에서
 만들어 HTML 로 내려받습니다. 이 저장소에는 산식·자료가 없습니다.
 
-명단·메모·일기는 쓰는 사람 브라우저(localStorage)에만 저장되고 서버에
-남기지 않습니다.
+## 기록은 어디에 남나 (46차 · 2026-12-07)
+
+- **로그인하지 않으면** — 지금과 똑같이 쓰는 사람 브라우저(localStorage)에만 남습니다.
+  첫 체험은 설치·가입·결제 없이 그대로입니다.
+- **이메일로 로그인하면** — 머리글의 `☁ 서버 저장`에서 매직링크로 들어온 뒤
+  보관 암호를 정하면, 사람은 `saju_charts`, 일기·대화·보관함은 `saju_personal`
+  (서울 리전)에 **앱에서 AES-256-GCM 으로 잠근 암호문으로만** 올라갑니다.
+  잠그는 열쇠(보관 암호)는 이 기기 밖으로 나가지 않아 서버도 내용을 읽지 못합니다.
+  남의 줄은 서버 RLS(`auth.uid() = owner_id`)가 막습니다.
+- 브라우저에는 공개 anon 키만 있습니다. service_role(비밀) 키는 쓰지 않습니다.
 
 © 사주명리 · 본 프로그램 및 간명 결과의 무단 복제·재배포·상업적 이용을 금합니다.
