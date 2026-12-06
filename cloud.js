@@ -525,6 +525,10 @@
       });
     }).catch(function (e) {
       S.busy = false;
+      if (e && (e.status === 401 || e.status === 403)) {
+        /* 세션이 더 이상 유효하지 않습니다(계정 삭제·토큰 폐지) — 로그인 화면으로 */
+        sessionSet(null); S.mode = 'off'; S.err = ''; paint(); return;
+      }
       S.err = (e && e.message === 'not_signed_in') ? '' : T('fail');
       if (e && e.message === 'not_signed_in') { sessionSet(null); S.mode = 'off'; }
       paint();
