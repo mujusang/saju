@@ -5,10 +5,10 @@
      않도록 하기 위해서입니다. 인터넷이 끊겼을 때만 저장해 둔 것을 씁니다.
    [저장 범위]
      이 사이트(같은 출처)의 GET 요청만, 그것도 정상(200) 응답만 저장합니다.
-     개인 사주 명단은 브라우저 localStorage 에만 있고 여기로 오지 않습니다.
+     개인 사주 명단은 localStorage 에 있고, 로그인하면 암호문으로만 서버에 오릅니다.
    [바뀌면]
      CACHE 이름 끝의 숫자를 올리면 옛 저장본을 지우고 새로 시작합니다. */
-var CACHE = 'saju-pwa-v12';   /* 44차 — 서울 서버 화면(2026-12-05) */
+var CACHE = 'saju-pwa-v13';   /* 46차 — 이메일 로그인·서울 서버 암호 보관(2026-12-07) */
 var SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', function(e){

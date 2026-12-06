@@ -30,6 +30,11 @@
     born: 'saju_home_seen', secret: 'saju_secret_hide', tl: 'saju_tl_sort', jargon: 'saju_jargon'
   };
   var SR_RELS = ['본인', '가족', '지인', '상담', '직원', '기타'];
+  /* 서울 서버 보관(2단계) — cloud.js 가 없으면 아무 일도 하지 않습니다 */
+  var CLOUD = {
+    touch: function (w) { try { if (window.SAJU_CLOUD) window.SAJU_CLOUD.touch(w); } catch (e) { } },
+    removedChart: function (id) { try { if (window.SAJU_CLOUD) window.SAJU_CLOUD.removedChart(id); } catch (e) { } }
+  };
   var SR_LANGS = [
     { v: 'ko', n: '한국어' }, { v: 'en', n: 'English' }, { v: 'ja', n: '日本語' },
     { v: 'zh-CN', n: '简体中文' }, { v: 'zh-TW', n: '繁體中文' },
@@ -103,6 +108,7 @@
     var mi = String(o.min == null ? '' : o.min).replace(/[^0-9]/g, '').slice(0, 2);
     return {
       id: String(o.id || uid()), demo: (o.demo ? 1 : ''),
+      cid: String(o.cid || ''),            /* 서울 서버 saju_charts 줄 id (2단계) */
       name: String(o.name || '').slice(0, 40),
       rel: SR_RELS.indexOf(o.rel) >= 0 ? o.rel : '지인',
       sex: (o.sex === '남' || o.sex === '여') ? o.sex : '',
@@ -126,6 +132,7 @@
      공용 localStorage 에 두면 함께 쓰는 사람에게 그대로 보입니다. */
   var SKEY = 'saju_session_roster_v1';
   var STORE = { mode: 'local', touched: false };   /* local | server | session */
+  var CLOUD_SKIP = false;                          /* 서버에서 받아 합치는 중에는 되쏘지 않습니다 */
   function storeShape() {
     return { v: 1, list: SR.list.filter(function (x) { return !x.demo; }), at: nowISO(), secret_hide: SR.hideSecret ? '1' : '0' };
   }
@@ -180,6 +187,7 @@
     }
     try { localStorage.setItem(K.roster, JSON.stringify({ v: 1, list: SR.list.filter(function (x) { return !x.demo; }), at: nowISO() })); }
     catch (e) { toast('사주 명단을 저장하지 못했습니다 — 저장 공간을 확인해 주십시오', true); return false; }
+    if (!CLOUD_SKIP) { try { CLOUD.touch('roster'); } catch (e) { } }
     return true;
   }
   /* 첫 저장소 결정 — 서버가 답하면 서버 모드, 아니면 세션 모드 */
@@ -290,15 +298,95 @@
     srSave(); return e;
   }
   function srDelete(id) {
-    var i = -1;
-    for (var j = 0; j < SR.list.length; j++) if (SR.list[j].id === id) i = j;
+    var i = -1, gone = null;
+    for (var j = 0; j < SR.list.length; j++) if (SR.list[j].id === id) { i = j; gone = SR.list[j]; }
     if (i < 0) return;
     SR.list.splice(i, 1);
     if (SR.sel === id) SR.sel = SR.list.length ? (SR.list[Math.min(i, SR.list.length - 1)] || {}).id || '' : '';
     if (SR.cmp === id) SR.cmp = '';
     SR.dw = null; SR.seun = null;
     srSave();
+    /* 서버에 올라간 사람이면 서버 줄도 지웁니다 */
+    if (gone && gone.cid) { try { CLOUD.removedChart(gone.cid); } catch (e) { } }
   }
+
+  /* ── 3c. 서울 서버 보관 — 서버에서 온 기록을 이 기기 기록과 합침 (2단계) ──
+     기기에 있는 것을 지우지 않고 더합니다. 같은 사람은 cid(서버 줄) 나
+     이름·생일·양음력이 같으면 한 사람으로 봅니다. */
+  function srSamePerson(a, b) {
+    if (!a || !b) return false;
+    var an = String(a.name || '').trim(), bn = String(b.name || '').trim();
+    if (!an || !bn) return false;
+    return an === bn && String(a.date || '') === String(b.date || '') && String(a.cal || '양') === String(b.cal || '양');
+  }
+  function cloudSetCid(localId, cid) {
+    if (!localId || !cid) return;
+    var e = srFind(localId);
+    if (!e) return;
+    e.cid = String(cid);
+    CLOUD_SKIP = true;
+    try { localStorage.setItem(K.roster, JSON.stringify({ v: 1, list: SR.list.filter(function (x) { return !x.demo; }), at: nowISO() })); } catch (err) { }
+    CLOUD_SKIP = false;
+  }
+  function cloudMerge(out) {
+    var added = 0, addedDiary = 0;
+    if (out && Array.isArray(out.roster)) {
+      out.roster.forEach(function (r) {
+        if (!r || typeof r !== 'object') return;
+        var e = srNorm(r);
+        if (!e.name && !e.cid) return;
+        var hit = null, i, j;
+        for (i = 0; i < SR.list.length && !hit; i++)
+          if (e.cid && SR.list[i].cid && SR.list[i].cid === e.cid) hit = SR.list[i];
+        for (j = 0; j < SR.list.length && !hit; j++)
+          if (srSamePerson(SR.list[j], e)) hit = SR.list[j];
+        if (hit) { if (e.cid) hit.cid = e.cid; return; }
+        if (!e.name) return;
+        SR.list.push(e); added++;
+      });
+    }
+    if (out && out.diary && Array.isArray(out.diary.list)) {
+      diaryLoad();
+      var have = {};
+      (SRS.diary.list || []).forEach(function (x) { if (x && x.id) have[x.id] = 1; });
+      out.diary.list.forEach(function (x) {
+        if (!x || !x.id || have[x.id]) return;
+        SRS.diary.list.push(x); addedDiary++;
+      });
+      if (addedDiary) {
+        SRS.diary.list.sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+        CLOUD_SKIP = true; try { diarySaveStore(); } catch (e) { } CLOUD_SKIP = false;
+      }
+    }
+    if (out && Array.isArray(out.chat) && (!SRS.chat || !SRS.chat.length) && out.chat.length) {
+      SRS.chat = out.chat.slice(-24);
+      CLOUD_SKIP = true; try { chatSave(); } catch (e) { } CLOUD_SKIP = false;
+    }
+    if (out && Array.isArray(out.arch) && out.arch.length) {
+      var cur = archLoad().slice(), seen = {};
+      cur.forEach(function (x) { if (x && x.q) seen[String(x.q) + '|' + String(x.at || '')] = 1; });
+      out.arch.forEach(function (x) {
+        if (!x || !x.q) return;
+        var k = String(x.q) + '|' + String(x.at || '');
+        if (seen[k]) return;
+        seen[k] = 1; cur.push(x);
+      });
+      CLOUD_SKIP = true; try { archSave(cur); } catch (e) { } CLOUD_SKIP = false;
+    }
+    if (added || addedDiary) { srFixSel(); repaintBoth(); }
+    return added;
+  }
+  /* cloud.js 에 내주는 이 앱의 기록 창 */
+  var CLOUD_ADAPTER = {
+    roster: function () { return SR.list.filter(function (x) { return x && !x.demo; }); },
+    diary: function () { return diaryLoad(); },
+    chat: function () { return chatLoad(); },
+    arch: function () { return archLoad(); },
+    merge: cloudMerge,
+    setCid: cloudSetCid,
+    lang: function () { return LANG; },
+    toast: toast
+  };
 
   /* ── 4. 서버 ─────────────────────────────────────────────────────── */
   function api(payload, opts) {
@@ -831,6 +919,7 @@
     var d = SRS.diary || { v: 1, list: [] };
     if (IS_MINI) { persQueue('diary', d); return; }
     store(K.diary, JSON.stringify(d));
+    if (!CLOUD_SKIP) { try { CLOUD.touch('personal'); } catch (e) { } }
   }
   function syncDraft() {
     var d = SRS.draft || {};
@@ -884,6 +973,7 @@
   function chatSave() {
     if (IS_MINI) { persQueue('chat', (SRS.chat || []).slice(-24)); return; }
     try { store(K.chat, JSON.stringify((SRS.chat || []).slice(-24))); } catch (e) { }
+    if (!CLOUD_SKIP) { try { CLOUD.touch('personal'); } catch (e) { } }
   }
   /* 보관함 — 미니앱은 사람별 서버 보관, 웹판은 이 브라우저 보관 */
   function archLoad() {
@@ -897,6 +987,7 @@
     PERS.arch = list;
     if (IS_MINI) { persQueue('arch', list.slice(0, 60)); return; }
     try { store(K.arch, JSON.stringify(list.slice(0, 60))); } catch (e) { }
+    if (!CLOUD_SKIP) { try { CLOUD.touch('personal'); } catch (e) { } }
   }
   function askDosa(q, ev) {
     var v = String(q || '').trim();
@@ -1273,6 +1364,7 @@
     LAST.panel = ''; LAST.home = '';
     try { showInstall(!isStandalone()); } catch (e) { }
     repaintBoth();
+    try { if (window.SAJU_CLOUD) window.SAJU_CLOUD.refreshLabels(); } catch (e) { }
     var msg = { ko: '한국어로 봅니다', en: 'English mode', ja: '日本語で表示します', 'zh-CN': '已切换为简体中文', 'zh-TW': '已切換為繁體中文', vi: 'Đã chuyển sang tiếng Việt', es: 'Ahora en español', fr: 'Affichage en français' }[code] || '';
     if (msg) toast(msg);
   }
@@ -1549,7 +1641,13 @@
     showInstall(!isStandalone());
 
     try { swBoot(); } catch (e) { }
-    initStore(function () { persLoad(repaintBoth); });
+    initStore(function () {
+      persLoad(function () {
+        repaintBoth();
+        /* 서울 서버 보관(2단계) — 로그인한 적이 있으면 이어서 맞춥니다 */
+        try { if (!IS_MINI && window.SAJU_CLOUD) window.SAJU_CLOUD.boot(CLOUD_ADAPTER); } catch (e) { }
+      });
+    });
   }
 
   /* 홈 화면 앱(PWA) — sw.js 등록. 새 배포는 network-first 로 다음 열람에 자동 반영됩니다. */
