@@ -530,6 +530,7 @@
   }
   function afterHome() {
     try { srLangSelSync(); } catch (e) { }
+    try { if (!IS_MINI && window.SAJU_CLOUD) window.SAJU_CLOUD.refreshLabels(); } catch (e) { }
     try { i18nSoon(); } catch (e) { }
     try { headSync(); } catch (e) { }
     try { threadAfterPaint(); } catch (e) { }

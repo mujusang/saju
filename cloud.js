@@ -561,6 +561,7 @@
     '.cl-mail{font-size:.9rem;font-weight:700;color:#16241e;margin:0 0 4px}',
     '.cl-spin{display:inline-block;width:14px;height:14px;border:2px solid #cfe3d9;border-top-color:#1f8570;border-radius:50%;animation:clspin .8s linear infinite;vertical-align:-2px;margin-right:6px}',
     '#btn-cloud.cl-on{border-color:#9fd0bd;color:#14624f;background:#e7f2ed}',
+    '.cl-chip.cl-on{border-color:#9fd0bd;color:#14503f;background:#e7f2ed}',
     '@keyframes clspin{to{transform:rotate(360deg)}}'
   ].join('');
 
@@ -584,6 +585,33 @@
         else if (t && (t.id === 'cl-pass' || t.id === 'cl-pass2')) { ev.preventDefault(); act(S.mode === 'passAsk' ? 'unlock' : 'start'); }
       }
     });
+    /* 머리글의 단추들 — 홈 화면은 서버가 그린 머리를 쓰므로 그 안에도 하나 놓습니다 */
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      while (t && t !== document) {
+        if (t.getAttribute && t.getAttribute('data-cl-open')) { ev.preventDefault(); open(); return; }
+        t = t.parentNode;
+      }
+    }, true);
+  }
+
+  function mountChip() {
+    var bar = document.querySelector('.srs-top-bt');
+    if (!bar) return;
+    var chip = bar.querySelector('[data-cl-open]');
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'srs-chip-bt cl-chip';
+      chip.setAttribute('data-cl-open', '1');
+      var anchor = bar.querySelector('.primary') || null;
+      if (anchor && anchor.parentNode === bar) bar.insertBefore(chip, anchor);
+      else bar.appendChild(chip);
+    }
+    var on = S.mode === 'on';
+    chip.textContent = '☁ ' + (on ? T('on') : T('btn'));
+    chip.setAttribute('title', on ? T('on') : T('btn'));
+    chip.classList.toggle('cl-on', on);
   }
 
   function bodyHTML() {
@@ -646,11 +674,12 @@
     }
     var btn = document.getElementById('btn-cloud');
     if (btn) {
-      var on = S.mode === 'on';
-      btn.innerHTML = '☁<span> ' + esc(on ? T('on') : T('btn')) + '</span>';
-      btn.setAttribute('aria-label', on ? T('on') : T('btn'));
-      btn.classList.toggle('cl-on', on);
+      var on2 = S.mode === 'on';
+      btn.innerHTML = '☁<span> ' + esc(on2 ? T('on') : T('btn')) + '</span>';
+      btn.setAttribute('aria-label', on2 ? T('on') : T('btn'));
+      btn.classList.toggle('cl-on', on2);
     }
+    try { mountChip(); } catch (e) { }
   }
   function open() {
     ensureDom();
