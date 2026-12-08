@@ -58,6 +58,7 @@
   var TR = {};                 /* 번역 캐시 — 서버가 준 것만 */
   var BUSY = {};               /* 화면별 요청 중 표시 */
   var LAST = { panel: '', home: '' };
+  var EMPH_GO = '';            /* 서랍을 그린 뒤 내려갈 자리 (sr-basis · sr-retro) */
 
   /* ── 2. 작은 도구 ────────────────────────────────────────────────── */
   function esc(s) {
@@ -500,6 +501,8 @@
     try { srLangSelSync(); } catch (e) { }
     try { i18nSoon(); } catch (e) { }
     try { qaWait(); } catch (e) { }
+    /* 검증 보기·3축 표 — 서랍을 그린 뒤 그 자리로 내려 줍니다 */
+    if (EMPH_GO) { var go = EMPH_GO; EMPH_GO = ''; flash(go); }
   }
   /* 문답 — 질문은 이미 내려왔는데 답이 아직 없을 때 '답을 찾고 있습니다…' 를 그 자리에 */
   function qaWait() {
@@ -601,6 +604,31 @@
     }
     return false;
   }
+  /* ── 6b. 첫 화면 카드의 '확인·수정' · '검증 보기' (2026-12-08) ────────
+     첫 화면·상세 화면의 HTML 은 서울 서버가 그립니다. 그 안의 data-emph 단추는
+     예전 껍데기(44차 이전 saju.js)가 손짓을 붙여 주었는데, 화면을 서버가 그리게
+     바꾸면서 그 손짓이 이 파일에서 빠졌습니다 — 눌러도 아무 일이 없던 까닭입니다.
+       ① 확인·수정(birth) — 그 사람의 생년월일·출생지 고치기 폼을 서랍에 엽니다
+       ② 검증 보기(yong)   — 명단 서랍을 열어 '판정 근거'(적천수·궁통보감·자평진전
+                              3축 검증 목록)로 내려 줍니다
+       ③ 3축 표(basis) · 역점검(retro) — 도사 답 아래 단추도 같은 자리로 갑니다 */
+  function emphOpen(kind) {
+    var id = String(SRS.self || SR.sel || '');
+    var me = id ? srFind(id) : null;
+    if (!me && SR.list && SR.list.length) { id = SR.list[0].id; me = srFind(id); }
+    if (!me) { sheetOpen(true); return; }
+    if (kind === 'birth') {
+      SR.form = Object.assign({}, me); SR.edit = id; SR.view = 'form';
+      SR.placeManual = false; SR.dw = null; SR.seun = null; SR.month = null;
+      sheetOpen(true);
+      return;
+    }
+    SR.sel = id; SR.edit = ''; SR.form = null; SR.view = 'view';
+    SR.qa = {}; SR.gn = null; SR.dw = null; SR.seun = null; SR.month = null;
+    SR.deep = true;                        /* '자세히 보기'(sr-deep)를 펼친 채로 그립니다 */
+    EMPH_GO = (kind === 'retro') ? 'sr-retro' : 'sr-basis';
+    sheetOpen(true);
+  }
   function onClick(ev) {
     var t = ev.target;
     if (!t || !t.closest) return;
@@ -614,6 +642,9 @@
     if (t.closest('[data-exp-close]')) { closeExpMenu(); return; }
     var ce = t.closest('[data-city]');
     if (ce) { pickCity(ce.getAttribute('data-city'), ce.getAttribute('data-lon'), ce.getAttribute('data-tz')); return; }
+
+    var ee = t.closest('[data-emph]');
+    if (ee) { emphOpen(ee.getAttribute('data-emph')); return; }
 
     var de = t.closest('[data-dosa]');
     if (de) { onDosa(de.getAttribute('data-dosa'), de, ev); return; }
