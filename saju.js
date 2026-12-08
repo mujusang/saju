@@ -609,9 +609,11 @@
      예전 껍데기(44차 이전 saju.js)가 손짓을 붙여 주었는데, 화면을 서버가 그리게
      바꾸면서 그 손짓이 이 파일에서 빠졌습니다 — 눌러도 아무 일이 없던 까닭입니다.
        ① 확인·수정(birth) — 그 사람의 생년월일·출생지 고치기 폼을 서랍에 엽니다
-       ② 검증 보기(yong)   — 명단 서랍을 열어 '판정 근거'(적천수·궁통보감·자평진전
-                              3축 검증 목록)로 내려 줍니다
-       ③ 3축 표(basis) · 역점검(retro) — 도사 답 아래 단추도 같은 자리로 갑니다 */
+       ② 검증 보기(yong)   — 사건 타임라인 검증으로 직행합니다. 명단 서랍을 열고
+                              '자세히 보기'를 펼친 뒤 생애 타임라인(#sr-past)에
+                              사건을 넣는 자리로 내려 줍니다. 바로 아래 #sr-retro
+                              (용신 역점검 — 실삶 정합도)로 이어집니다
+       ③ 3축 표(basis) — 판정 근거(#sr-basis) · 역점검(retro) — #sr-retro */
   function emphOpen(kind) {
     var id = String(SRS.self || SR.sel || '');
     var me = id ? srFind(id) : null;
@@ -626,12 +628,75 @@
     SR.sel = id; SR.edit = ''; SR.form = null; SR.view = 'view';
     SR.qa = {}; SR.gn = null; SR.dw = null; SR.seun = null; SR.month = null;
     SR.deep = true;                        /* '자세히 보기'(sr-deep)를 펼친 채로 그립니다 */
-    EMPH_GO = (kind === 'retro') ? 'sr-retro' : 'sr-basis';
+    /* 검증 보기(yong)는 사건 타임라인 검증 자리로 — 2026-12-08 원장님 지시.
+       사건을 넣는 표(#sr-past)가 먼저 나오고, 그 바로 아래 #sr-retro 에서
+       실삶 정합도가 채워집니다. */
+    EMPH_GO = (kind === 'retro') ? 'sr-retro'
+      : (kind === 'yong' ? 'sr-past' : 'sr-basis');
     sheetOpen(true);
   }
+  /* ── 6c. 그림 크게 보기 — data-srview (2026-12-08 복원) ────────────
+     서버가 그리는 화면 안의 '🔍 크게 보기' 단추(물상 그림·용신 배경화면·희신·
+     이번 대운·이번 달·벽면 배경화면)는 data-vsrc·data-vtitle·data-vnote·
+     data-vname 을 달고 있습니다. 44차 껍데기 개편 때 이 손짓이 사라져
+     눌러도 아무 일이 없었습니다. 여기서 위임 한 곳으로 되살립니다 —
+     화면을 다시 그려도(document 위임) 늘 살아 있습니다. */
+  var VIEWER = null, VIEWER_BACK = null;
+  function viewerClose() {
+    if (!VIEWER) return;
+    try { VIEWER.parentNode && VIEWER.parentNode.removeChild(VIEWER); } catch (e) { }
+    VIEWER = null;
+    try { document.body.classList.remove('sr-view-on'); } catch (e) { }
+    var b = VIEWER_BACK; VIEWER_BACK = null;
+    if (b && b.focus) { try { b.focus({ preventScroll: true }); } catch (e) { } }
+  }
+  function viewerOpen(el) {
+    var src = String(el.getAttribute('data-vsrc') || '');
+    if (!src) return;
+    var title = String(el.getAttribute('data-vtitle') || el.getAttribute('aria-label') || '');
+    var note = String(el.getAttribute('data-vnote') || '');
+    var name = String(el.getAttribute('data-vname') || '');
+    if (!VIEWER) {
+      VIEWER_BACK = el;
+      VIEWER = document.createElement('div');
+      VIEWER.className = 'sr-view'; VIEWER.id = 'sr-view';
+      VIEWER.setAttribute('role', 'dialog'); VIEWER.setAttribute('aria-modal', 'true');
+      VIEWER.setAttribute('aria-label', '그림 크게 보기'); VIEWER.tabIndex = -1;
+      document.body.appendChild(VIEWER);
+      try { document.body.classList.add('sr-view-on'); } catch (e) { }
+      VIEWER.addEventListener('click', function (ev) {
+        if (ev.target === VIEWER) { viewerClose(); return; }
+        var c = ev.target.closest ? ev.target.closest('[data-vclose]') : null;
+        if (c) viewerClose();
+      });
+    }
+    var down = name ? '<a class="sr-vbtn primary" href="' + esc(src) + '" download="' + esc(name) + '">저장</a>' : '';
+    VIEWER.innerHTML = '<div class="sr-view-in">' +
+      '<img class="sr-view-img" src="' + esc(src) + '" alt="' + esc(title) + '">' +
+      '<div class="sr-view-tx"><b>' + esc(title) + '</b>' +
+      '<span' + (note ? '' : ' hidden') + '>' + esc(note) + '</span></div>' +
+      '<div class="sr-view-bt">' + down +
+      '<button type="button" class="sr-vbtn" data-vclose="1">닫기</button></div></div>' +
+      '<button type="button" class="sr-view-x" data-vclose="1" aria-label="닫기">✕</button>';
+    var im = VIEWER.querySelector('.sr-view-img');
+    if (im) im.addEventListener('error', function () {
+      var tx = VIEWER && VIEWER.querySelector('.sr-view-tx span');
+      if (tx) { tx.hidden = false; tx.textContent = (tx.textContent ? tx.textContent + ' ' : '') + '그림을 불러오지 못했습니다.'; }
+    });
+    try { VIEWER.focus({ preventScroll: true }); } catch (e) { }
+  }
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && VIEWER) { viewerClose(); }
+  });
+
   function onClick(ev) {
     var t = ev.target;
     if (!t || !t.closest) return;
+
+    var vw = t.closest('[data-srview]');
+    if (vw) { ev.preventDefault(); viewerOpen(vw); return; }
+    var vc = t.closest('[data-vclose]');
+    if (vc) { ev.preventDefault(); viewerClose(); return; }
 
     var retry = t.closest('[data-retry]');
     if (retry) {

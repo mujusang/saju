@@ -36,3 +36,8 @@ _build/final_shots.py
 # 44차 — 옛 시제품·기획 문서는 저장소에 두지 않습니다
 proto/
 docs/
+
+# 무료 자동검사(CI) — 브라우저 꾸러미는 CI 가 그때그때 받습니다
+node_modules/
+package-lock.json
+tests/*.log
