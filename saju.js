@@ -41,6 +41,40 @@
     { v: 'zh-CN', n: '简体中文' }, { v: 'zh-TW', n: '繁體中文' },
     { v: 'vi', n: 'Tiếng Việt' }, { v: 'es', n: 'Español' }, { v: 'fr', n: 'Français' }
   ];
+  /* 48차 — 새 대화·지난 대화의 짧은 문구 (화면 언어를 따릅니다) */
+  var L8 = {
+    ko: { nchat: '새 대화를 시작했습니다 — 이전 대화는 「지난 대화」에 남겨 두었습니다', nempty: '이미 새 대화입니다 — 무엇이든 물어 보십시오',
+          lkeep: '이전 대화는 「지난 대화」에 남겼습니다', pdel: '지난 대화({when} · {n}문답)를 지웁니다. 되돌릴 수 없습니다.',
+          pdelok: '지난 대화를 지웠습니다', pcopy: '지난 대화를 복사했습니다', del: '지우기' },
+    en: { nchat: 'Started a new chat — the earlier one is kept under Past chats', nempty: 'This is already a new chat — ask anything',
+          lkeep: 'the earlier chat is kept under Past chats', pdel: 'Delete the past chat ({when} · {n} Q&A)? This cannot be undone.',
+          pdelok: 'Past chat deleted', pcopy: 'Past chat copied', del: 'Delete' },
+    ja: { nchat: '新しい会話を始めました — 前の会話は「過去の会話」に残しています', nempty: 'すでに新しい会話です — 何でも聞いてください',
+          lkeep: '前の会話は「過去の会話」に残しました', pdel: '過去の会話（{when} · {n}問答）を削除します。元に戻せません。',
+          pdelok: '過去の会話を削除しました', pcopy: '過去の会話をコピーしました', del: '削除' },
+    'zh-CN': { nchat: '已开始新对话 — 之前的对话保存在「过往对话」中', nempty: '已是新对话 — 想问什么都可以',
+          lkeep: '之前的对话保存在「过往对话」中', pdel: '删除过往对话（{when} · {n}问答）？无法恢复。',
+          pdelok: '已删除过往对话', pcopy: '已复制过往对话', del: '删除' },
+    'zh-TW': { nchat: '已開始新對話 — 之前的對話保存在「過往對話」中', nempty: '已是新對話 — 想問什麼都可以',
+          lkeep: '之前的對話保存在「過往對話」中', pdel: '刪除過往對話（{when} · {n}問答）？無法復原。',
+          pdelok: '已刪除過往對話', pcopy: '已複製過往對話', del: '刪除' },
+    vi: { nchat: 'Đã bắt đầu cuộc trò chuyện mới — cuộc trước được giữ ở mục Trò chuyện trước', nempty: 'Đây đã là cuộc trò chuyện mới — cứ hỏi bất cứ điều gì',
+          lkeep: 'cuộc trò chuyện trước được giữ ở mục Trò chuyện trước', pdel: 'Xóa cuộc trò chuyện trước ({when} · {n} hỏi đáp)? Không thể hoàn tác.',
+          pdelok: 'Đã xóa cuộc trò chuyện trước', pcopy: 'Đã sao chép cuộc trò chuyện trước', del: 'Xóa' },
+    es: { nchat: 'Nueva conversación iniciada — la anterior queda en Conversaciones anteriores', nempty: 'Ya es una conversación nueva — pregunta lo que quieras',
+          lkeep: 'la conversación anterior queda en Conversaciones anteriores', pdel: '¿Borrar la conversación anterior ({when} · {n} preguntas)? No se puede deshacer.',
+          pdelok: 'Conversación anterior borrada', pcopy: 'Conversación anterior copiada', del: 'Borrar' },
+    fr: { nchat: 'Nouvelle conversation commencée — la précédente reste dans Conversations passées', nempty: 'C’est déjà une nouvelle conversation — posez votre question',
+          lkeep: 'la conversation précédente reste dans Conversations passées', pdel: 'Supprimer la conversation passée ({when} · {n} échanges) ? Action irréversible.',
+          pdelok: 'Conversation passée supprimée', pcopy: 'Conversation passée copiée', del: 'Supprimer' }
+  };
+  function tx(k, rep) {
+    var m = L8[LANG] || L8.en;
+    var s = m[k] || (L8.ko[k] || '');
+    if (rep) { for (var r in rep) { s = s.split('{' + r + '}').join(String(rep[r])); } }
+    return s;
+  }
+
 
   /* ── 1. 상태 ─────────────────────────────────────────────────────── */
   var SR = {
@@ -1133,11 +1167,11 @@
       .replace(/<\s*\/\s*div\s*>/gi, '\n');
     return String(d.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   }
-  /* 지금 대화를 「지난 대화」에 옮기고 새 창을 엽니다 */
-  function newChat() {
+  /* 지금 대화를 「지난 대화」에 옮기고 현재 창을 비웁니다 (성공하면 true) */
+  function archiveChat() {
     chatLoad();
     var cur = (SRS.chat || []).slice(-30);
-    if (!cur.length) { toast('이미 새 대화입니다 — 무엇이든 물어 보십시오'); return; }
+    if (!cur.length) return false;
     var msgs = cur.map(function (m) {
       return {
         q: String((m && m.q) || '').slice(0, 200),
@@ -1151,12 +1185,17 @@
     SRS.chat = [];
     chatSave();
     SRS.expanded = false; SRS.reveal = false; SRS.busy = false;
+    return true;
+  }
+  /* 「새 대화」 단추 — 지난 대화에 남기고 새 창을 엽니다 */
+  function newChat() {
+    if (!archiveChat()) { toast(tx('nempty')); return; }
     paintHome();
     setTimeout(function () {
       var d = document.getElementById('srs-dosa');
       if (d && d.scrollIntoView) { try { d.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { } }
     }, 350);
-    toast('새 대화를 시작했습니다 — 이전 대화는 「지난 대화」에 남겨 두었습니다');
+    toast(tx('nchat'));
   }
   /* 보관함 — 미니앱은 사람별 서버 보관, 웹판은 이 브라우저 보관 */
   function archLoad() {
@@ -1332,13 +1371,13 @@
         var txt = (pt.msgs || []).map(function (x) {
           return String(x.q || '') + '\n' + (x.t ? String(x.t) + '\n' : '') + String(x.x || '');
         }).join('\n\n—\n\n');
-        copyText(txt, '지난 대화를 복사했습니다'); ev.preventDefault(); return;
+        copyText(txt, tx('pcopy')); ev.preventDefault(); return;
       }
       if (!pt) return;
       var when = String(pt.at || '').slice(0, 10);
-      askConfirm('지난 대화(' + when + ' · ' + ((pt.msgs || []).length) + '문답)를 지웁니다. 되돌릴 수 없습니다.', '지우기').then(function (ok) {
+      askConfirm(tx('pdel', { when: when, n: (pt.msgs || []).length }), tx('del')).then(function (ok) {
         if (!ok) return;
-        var l2 = pastLoad().slice(); l2.splice(pi, 1); pastSave(l2); paintHome(); toast('지난 대화를 지웠습니다');
+        var l2 = pastLoad().slice(); l2.splice(pi, 1); pastSave(l2); paintHome(); toast(tx('pdelok'));
       });
       ev.preventDefault(); return;
     }
@@ -1567,6 +1606,11 @@
   }
   function setLang(code) {
     code = (SR_LANGS.filter(function (x) { return x.v === code; }).length) ? code : 'ko';
+    /* 48차 — 언어를 바꾸면 그때까지의 대화는 「지난 대화」에 남기고 창을 비웁니다.
+       (다른 언어 화면에 이전 언어의 질문·답이 그대로 남지 않게) */
+    var prevLang = LANG;
+    var kept = false;
+    if (prevLang !== code && (SRS.chat || []).length) { kept = archiveChat(); }
     LANG = code;
     prefSet(K.lang, code);
     try { document.documentElement.lang = (code === 'zh-CN' ? 'zh-Hans' : code === 'zh-TW' ? 'zh-Hant' : code); } catch (e) { }
@@ -1576,7 +1620,7 @@
     repaintBoth();
     try { if (window.SAJU_CLOUD) window.SAJU_CLOUD.refreshLabels(); } catch (e) { }
     var msg = { ko: '한국어로 봅니다', en: 'English mode', ja: '日本語で表示します', 'zh-CN': '已切换为简体中文', 'zh-TW': '已切換為繁體中文', vi: 'Đã chuyển sang tiếng Việt', es: 'Ahora en español', fr: 'Affichage en français' }[code] || '';
-    if (msg) toast(msg);
+    if (msg) toast(kept ? (msg + ' · ' + tx('lkeep')) : msg);
   }
 
   /* ── 17. 다국어 — 사전은 서버에 있습니다 ─────────────────────────── */
