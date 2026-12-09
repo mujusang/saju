@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<meta name="saju-version" content="46c2">
+<meta name="saju-version" content="48a1">
 <!-- 홈 화면 앱(PWA) — 아이콘 · 앱처럼 쓰기 -->
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#14624f">
@@ -2963,6 +2963,27 @@ body.iu-all-on{ overflow:hidden; }
 .iu-stage, .iu-nav, #sr-intuit, #iu-charm, #iu-bu, #iu-season, #sr-deep, #sr-gnwrap{ scroll-margin-top:66px; }
 @media (max-width:430px){ .iu-stage, .iu-nav, #sr-intuit, #iu-charm, #iu-bu, #iu-season, #sr-deep, #sr-gnwrap{ scroll-margin-top:58px; } }
 .iu-all-del{ align-self:center; height:40px; width:40px; border-radius:11px; }
+
+/* ═══════════════════════════════════════════════════════════════════════
+   48차 — 대표(주인공) 사주 고정 (2026-12-09)
+     · 전체 명단 창의 ★ 단추 — 누르면 그 사람이 앱 첫 화면의 주인공이 됩니다
+     · 다시 누르면 해제, 다른 사람을 누르면 바뀝니다
+   ═══════════════════════════════════════════════════════════════════════ */
+.iu-all-star{ flex:0 0 auto; width:38px; border:1px solid #e2e8e4; border-radius:12px; background:#fff;
+  color:#c9a227; font-size:1.05rem; line-height:1; cursor:pointer; align-self:center; height:40px; }
+.iu-all-star:hover{ background:#fffdf3; border-color:#ecdcae; }
+.iu-all-star.on{ background:#fff8e2; border-color:#e3c96f; color:#b8860b; }
+.iu-all-pick .nm i.main{ font-style:normal; font-size:0.7rem; font-weight:700; color:#8a6a12;
+  background:#fdf3d7; border-radius:999px; padding:0 7px; letter-spacing:-.01em; white-space:nowrap; }
+.iu-all-row.main .iu-all-pick{ box-shadow:inset 3px 0 0 #d9b64a; }
+.iu-all-star-k{ margin:8px 14px 2px; font-size:0.76rem; line-height:1.6; color:#7c877f; }
+.iu-all-star-k b{ color:#8a6a12; }
+.srs-pick-k{ margin:10px 2px 0; font-size:0.78rem; line-height:1.6; color:#6f7c75; }
+@media (max-width:420px){
+  .iu-all-star{ width:34px; height:36px; font-size:0.98rem; }
+  .iu-all-del{ height:36px; width:36px; }
+}
+
 @media (max-width:760px){
   .sr-side .sr-del{ width:26px; border:0; background:transparent; opacity:.55; font-size:0.82rem; }
   .sr-side .sr-del:hover{ background:transparent; opacity:1; }
@@ -3971,6 +3992,27 @@ html:not([lang="ko"]) .pwa-box{ display:none !important; }
   padding:4px 11px; border-radius:999px;
 }
 .dosa-exp.hide{ display:none; }
+
+/* 48차 — 새 대화 · 지난 대화 (2026-12-09) */
+.dosa-thfoot{ display:flex; gap:7px; justify-content:center; align-items:center; flex-wrap:wrap; margin:2px 0 4px; }
+.dosa-thfoot .dosa-exp{ margin:0; }
+.dosa-new{ appearance:none; cursor:pointer; display:inline-flex; align-items:center; gap:3px;
+  border:1px solid rgba(232,201,130,.5); background:rgba(232,201,130,.14); color:#f7e8c6;
+  font-family:inherit; font-size:0.7rem; font-weight:700; padding:4px 11px; border-radius:999px; }
+.dosa-new:active{ transform:scale(.97); }
+.dosa-new.hide{ display:none; }
+.dosa-past{ margin:8px 12px 2px; border:1px solid rgba(207,228,216,.22); border-radius:12px;
+  background:rgba(255,255,255,.04); padding:8px 11px; }
+.dosa-past>summary{ cursor:pointer; font-size:0.76rem; font-weight:700; color:#d8e8de; }
+.dosa-past-in{ margin-top:8px; display:flex; flex-direction:column; gap:10px; }
+.dosa-past-one{ border-top:1px dashed rgba(207,228,216,.2); padding-top:8px; }
+.dosa-past-one:first-child{ border-top:0; padding-top:0; }
+.dosa-past-hd{ display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+.dosa-past-hd b{ font-size:0.72rem; color:#e6cf94; font-weight:700; }
+.dosa-past-hd .dosa-mb{ margin-left:0; }
+.dosa-past-hd .dosa-mb:first-of-type{ margin-left:auto; }
+.dosa-past-one .srs-th.bot p{ margin:5px 0 0; font-size:0.84rem; line-height:1.7; }
+
 .dosa-thread{ max-height:60vh; }
 .dosa-thread:not(.dosa-all){
   -webkit-mask-image:linear-gradient(to bottom,#000 93%,rgba(0,0,0,.15) 100%);
@@ -4554,7 +4596,7 @@ details.srt-expert[open]>summary{border-bottom:1px dashed #cfded7}
 <!-- 44차 — 계산·문안은 서울 서버에서. 이 페이지에는 그리기만 있습니다. -->
 <script>window.SAJU_CFG={url:"https://tygoqtirwodclwdnyfaw.supabase.co/functions/v1/chart",key:"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR5Z29xdGlyd29kY2x3ZG55ZmF3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYzMjE2ODgsImV4cCI6MjExMTg5NzY4OH0.VM9iyzUWnbA4oTAc_wBpgUtYV1e4ph-zdME3ECsSXII"};</script>
 <script src="cloud.js?v=3"></script>
-<script src="saju.js?v=46c3"></script>
+<script src="saju.js?v=48a1"></script>
 <script>
 /* 서버 저장 버튼 → 계정 시트 (saju.js 와 독립) */
 (function(){

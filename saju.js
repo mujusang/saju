@@ -27,6 +27,7 @@
   var K = {
     roster: 'saju_roster_v1', lang: 'saju_lang', self: 'saju_self_id',
     diary: 'saju_diary_v1', chat: 'saju_chat_v1', arch: 'saju_dosa_archive_v1',
+    past: 'saju_chat_past_v1',
     born: 'saju_home_seen', secret: 'saju_secret_hide', tl: 'saju_tl_sort', jargon: 'saju_jargon'
   };
   var SR_RELS = ['본인', '가족', '지인', '상담', '직원', '기타'];
@@ -51,7 +52,7 @@
   };
   var SRS = {
     self: '', picking: false, sheet: false, newbook: false, prevId: '',
-    diary: null, chat: null, draft: null, rel: '', relOut: '', yfilter: '', seen: '',
+    diary: null, chat: null, past: null, draft: null, rel: '', relOut: '', yfilter: '', seen: '',
     reveal: false, expanded: false, busy: false
   };
   var LANG = 'ko';
@@ -233,12 +234,20 @@
   }
   function applyPrefs() {
     var p = PERS.prefs || {};
-    if (p.lang && SR_LANGS.filter(function (x) { return x.v === p.lang; }).length) LANG = p.lang;
+    /* 48차 — 설정은 K.* 이름(saju_lang·saju_self_id…)으로 저장되는데 여기서는
+       짧은 이름(lang·self…)으로 읽고 있어 미니앱에서 언어·대표 사주·비밀 숨김이
+       다시 열 때 되살아나지 않았습니다. 두 이름을 모두 읽습니다. */
+    var _pLang = p.lang || p[K.lang];
+    if (_pLang && SR_LANGS.filter(function (x) { return x.v === _pLang; }).length) LANG = _pLang;
     try { document.documentElement.lang = (LANG === 'zh-CN' ? 'zh-Hans' : LANG === 'zh-TW' ? 'zh-Hant' : LANG); } catch (e) { }
-    if (p.self) SRS.self = String(p.self);
+    var _pSelf = p.self || p[K.self];
+    if (_pSelf) SRS.self = String(_pSelf);
+    if (p[K.past]) { try { var _past = JSON.parse(String(p[K.past])); if (Array.isArray(_past)) SRS.past = _past; } catch (e) { } }
     if (p.seen) SRS.seen = String(p.seen);
-    if (p.secret !== undefined && p.secret !== null) SR.hideSecret = (String(p.secret) !== '0');
-    if (p.tl) SR.tlSort = (p.tl === 'desc') ? 'desc' : 'asc';
+    var _pSec = (p.secret !== undefined && p.secret !== null) ? p.secret : p[K.secret];
+    if (_pSec !== undefined && _pSec !== null) SR.hideSecret = (String(_pSec) !== '0');
+    var _pTl = p.tl || p[K.tl];
+    if (_pTl) SR.tlSort = (_pTl === 'desc') ? 'desc' : 'asc';
     if (SRS.self && !srFind(SRS.self)) SRS.self = '';
     /* 처음 들어온 사람 — 오늘 처음 연 것으로 기록해 둘 뿐입니다 */
     if (!SRS.seen) { SRS.seen = todayStr(); PERS.prefs.seen = SRS.seen; persQueue('prefs', Object.assign({}, PERS.prefs)); }
@@ -305,6 +314,8 @@
     SR.list.splice(i, 1);
     if (SR.sel === id) SR.sel = SR.list.length ? (SR.list[Math.min(i, SR.list.length - 1)] || {}).id || '' : '';
     if (SR.cmp === id) SR.cmp = '';
+    /* 대표 사주를 지우면 고정을 풀어 둡니다 — 없는 사람을 가리키지 않게 */
+    if (SRS.self === id) { SRS.self = ''; prefSet(K.self, ''); }
     SR.dw = null; SR.seun = null;
     srSave();
     /* 서버에 올라간 사람이면 서버 줄도 지웁니다 */
@@ -433,7 +444,7 @@
     return {
       self: SRS.self, picking: !!SRS.picking, sheet: !!SRS.sheet, newbook: !!SRS.newbook,
       prevId: SRS.prevId, rel: SRS.rel, relOut: SRS.relOut, yfilter: SRS.yfilter,
-      draft: SRS.draft, chat: SRS.chat, diary: SRS.diary, seen: SRS.seen
+      draft: SRS.draft, chat: SRS.chat, past: pastLoad(), diary: SRS.diary, seen: SRS.seen
     };
   }
 
@@ -786,9 +797,19 @@
     if (act === 'selfpick-open') { SRS.picking = !SRS.picking; paintHome(); return true; }
     if (act === 'selfpick') {
       var id = el.getAttribute('data-id');
-      if (id) { SRS.picking = false; SRS.self = id; prefSet(K.self, id); repaintBoth(); toast('내 사주로 정했습니다'); }
+      if (id) {
+        SRS.picking = false; SRS.self = id; prefSet(K.self, id); repaintBoth();
+        var nm = (srFind(id) || {}).name || '이 사람';
+        toast('「' + nm + '」 님을 대표 사주로 고정했습니다 — 앱을 열 때마다 첫 화면에 뜹니다');
+      }
       return true;
     }
+    if (act === 'selfclear') {
+      SRS.self = ''; SRS.picking = false; prefSet(K.self, ''); repaintBoth();
+      toast('대표 사주를 해제했습니다 — 본인·첫 사람으로 돌아갑니다');
+      return true;
+    }
+    if (act === 'newchat') { newChat(); return true; }
     if (act === 'newself') { SRS.picking = false; sheetOpen(true); pickNew(); return true; }
     if (act === 'jump') {
       var to = el.getAttribute('data-to') || '';
@@ -829,6 +850,16 @@
     if (act === 'allsort') { SR.sort = el.getAttribute('data-v') || 'recent'; openAllList(); return true; }
     if (act === 'allrel') { SR.rel = el.getAttribute('data-v') || ''; openAllList(); return true; }
     if (act === 'allpick') { var id = el.getAttribute('data-id'); if (id) { SR.sel = id; SR.view = 'view'; closeAllList(); repaintBoth(); } return true; }
+    if (act === 'allstar') {
+      var sid = el.getAttribute('data-id');
+      if (sid) {
+        var snm = (srFind(sid) || {}).name || '이 사람';
+        if (SRS.self === sid) { SRS.self = ''; prefSet(K.self, ''); toast('대표 사주를 해제했습니다'); }
+        else { SRS.self = sid; prefSet(K.self, sid); toast('「' + snm + '」 님을 대표 사주로 고정했습니다'); }
+        openAllList(); paintHome();
+      }
+      return true;
+    }
     if (act === 'alldel') {
       var id2 = el.getAttribute('data-id'); var e3 = srFind(id2);
       if (e3) askConfirm('「' + (e3.name || '이름 없음') + '」을(를) 지웁니다. 되돌릴 수 없습니다.', '지우기').then(function (ok) {
@@ -1072,6 +1103,61 @@
     try { store(K.chat, JSON.stringify((SRS.chat || []).slice(-24))); } catch (e) { }
     if (!CLOUD_SKIP) { try { CLOUD.touch('personal'); } catch (e) { } }
   }
+  /* ── 48차 — 지난 대화 ─────────────────────────────────────────────────
+     「새 대화」를 누르면 지금까지의 문답을 여기에 옮겨 두고 현재 창만 비웁니다.
+     대화 기록은 하나도 잃지 않고, 대화 맥락만 새로 시작됩니다.
+       웹판 = 이 브라우저(localStorage), 미니앱 = 사람별 서버(prefs)
+       대화 본문은 HTML 대신 글자만 추려 담습니다(요청 크기·용량 보호, 8개 언어 공통). */
+  function pastLoad() {
+    if (SRS.past) return SRS.past;
+    if (IS_MINI) return (SRS.past = []);
+    var a = null;
+    try { a = JSON.parse(store(K.past) || 'null'); } catch (e) { a = null; }
+    return (SRS.past = (Array.isArray(a) ? a : []).filter(function (x) { return x && typeof x === 'object'; }));
+  }
+  function pastSave(list) {
+    var out = (list || []).filter(function (x) { return x && typeof x === 'object'; }).slice(0, 8);
+    /* 요청 본문·저장 공간을 넘지 않게 — 오래된 묶음부터 덜어 냅니다 */
+    while (out.length > 1 && JSON.stringify(out).length > 40000) out.pop();
+    SRS.past = out;
+    if (IS_MINI) { prefSet(K.past, JSON.stringify(out)); return; }
+    try { store(K.past, JSON.stringify(out)); } catch (e) { }
+  }
+  /* 답의 HTML 을 글자로 — 문단·줄바꿈을 살려 담습니다(지난 대화 보기용) */
+  function pastText(html) {
+    var d = document.createElement('div');
+    d.innerHTML = String(html || '')
+      .replace(/<\s*br\s*\/?\s*>/gi, '\n')
+      .replace(/<\s*\/\s*p\s*>/gi, '\n')
+      .replace(/<\s*\/\s*li\s*>/gi, '\n')
+      .replace(/<\s*\/\s*div\s*>/gi, '\n');
+    return String(d.textContent || '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  /* 지금 대화를 「지난 대화」에 옮기고 새 창을 엽니다 */
+  function newChat() {
+    chatLoad();
+    var cur = (SRS.chat || []).slice(-30);
+    if (!cur.length) { toast('이미 새 대화입니다 — 무엇이든 물어 보십시오'); return; }
+    var msgs = cur.map(function (m) {
+      return {
+        q: String((m && m.q) || '').slice(0, 200),
+        t: String((m && m.t) || '').slice(0, 200),
+        x: String(pastText(m && m.h) || '').slice(0, 2400)
+      };
+    });
+    var past = pastLoad().slice();
+    past.unshift({ id: 'c' + Date.now().toString(36), at: nowISO(), msgs: msgs });
+    pastSave(past);
+    SRS.chat = [];
+    chatSave();
+    SRS.expanded = false; SRS.reveal = false; SRS.busy = false;
+    paintHome();
+    setTimeout(function () {
+      var d = document.getElementById('srs-dosa');
+      if (d && d.scrollIntoView) { try { d.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) { } }
+    }, 350);
+    toast('새 대화를 시작했습니다 — 이전 대화는 「지난 대화」에 남겨 두었습니다');
+  }
   /* 보관함 — 미니앱은 사람별 서버 보관, 웹판은 이 브라우저 보관 */
   function archLoad() {
     if (PERS.arch) return PERS.arch;
@@ -1175,18 +1261,27 @@
     paintPanel(); flash('panel-saju');
   }
   function openAllList() {
-    api({ mode: 'list', lang: LANG, state: Object.assign(stateOut(), { view: 'form', edit: '__all__' }), home: homeOut() })
+    /* 48차 — 서버의 '전체 명단' 창(alllist)을 받아 옵니다.
+       44차에 화면을 서버가 그리게 바뀌면서 'list'(옆 명단)를 받아 창이 깨졌던 것을 바로잡았습니다. */
+    api({ mode: 'alllist', lang: LANG, state: stateOut(), home: homeOut() })
       .then(function (r) { showSheet(r.html); })
       .catch(function (e) { toast(e.message || '명단을 불러오지 못했습니다', true); });
   }
-  function closeAllList() { var w = document.getElementById('iu-allwrap'); if (w && w.parentNode) w.parentNode.removeChild(w); }
+  function closeAllList() {
+    var w = document.getElementById('iu-allwrap'); if (w && w.parentNode) w.parentNode.removeChild(w);
+    try { document.body.classList.remove('iu-all-on'); } catch (e) { }
+  }
   function showSheet(html) {
     closeAllList();
-    var w = document.createElement('div');
-    w.className = 'iu-allwrap';
+    var tmp = document.createElement('div');
+    tmp.innerHTML = String(html || '');
+    var first = tmp.firstElementChild;
+    var w;
+    if (first && first.classList && first.classList.contains('iu-allwrap')) { w = first; tmp.removeChild(first); }
+    else { w = document.createElement('div'); w.className = 'iu-allwrap'; w.innerHTML = String(html || ''); }
     w.id = 'iu-allwrap';
-    w.innerHTML = html;
     document.body.appendChild(w);
+    try { document.body.classList.add('iu-all-on'); } catch (e) { }
     if (typeof srI18nApply === 'function') { try { srI18nApply(w); } catch (e) { } }
   }
 
@@ -1228,6 +1323,24 @@
       if (!m) return;
       SRS.draft = { date: todayStr(), title: (m.t || '오늘의 기록').slice(0, 40), text: plainOf(m.h).slice(0, 2000), mood: '', open: true, edit: '' };
       paintHome(); flash('srs-diary'); toast('오늘의 일기에 담았습니다'); ev.preventDefault(); return;
+    }
+    if (act === 'pcopy' || act === 'pdel') {
+      var pi = parseInt(el.getAttribute('data-i'), 10) || 0;
+      var pt = pastLoad()[pi];
+      if (act === 'pcopy') {
+        if (!pt) return;
+        var txt = (pt.msgs || []).map(function (x) {
+          return String(x.q || '') + '\n' + (x.t ? String(x.t) + '\n' : '') + String(x.x || '');
+        }).join('\n\n—\n\n');
+        copyText(txt, '지난 대화를 복사했습니다'); ev.preventDefault(); return;
+      }
+      if (!pt) return;
+      var when = String(pt.at || '').slice(0, 10);
+      askConfirm('지난 대화(' + when + ' · ' + ((pt.msgs || []).length) + '문답)를 지웁니다. 되돌릴 수 없습니다.', '지우기').then(function (ok) {
+        if (!ok) return;
+        var l2 = pastLoad().slice(); l2.splice(pi, 1); pastSave(l2); paintHome(); toast('지난 대화를 지웠습니다');
+      });
+      ev.preventDefault(); return;
     }
     ev.preventDefault();
   }
@@ -1794,6 +1907,12 @@
     }
     if (t.id === 'sr-f-tz') { SR.placeManual = true; return; }
     if (t.id === 'sr-f-rel') { var rw = document.getElementById('sr-f-relcw'); if (rw) rw.style.display = (t.value === '기타') ? '' : 'none'; return; }
+    if (t.getAttribute && t.getAttribute('data-iu') === 'allrelchg') {
+      /* 전체 명단 창의 관계 바꾸기 — 44차 이후 손짓이 없어 먹통이었습니다 */
+      var rid = t.getAttribute('data-id');
+      if (rid) { srUpdate(rid, { rel: t.value }); openAllList(); }
+      return;
+    }
     if (t.id === 'sr-memo-ta') { if (SR.sel) srUpdate(SR.sel, { memo: t.value }); return; }
     if (t.id === 'sr-f-cal') {
       /* 양/음력 — 고른 대로 폼을 다시 그립니다(입력값은 SR.form 에 보관) */
