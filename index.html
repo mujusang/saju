@@ -2758,6 +2758,7 @@ html{font-size:100%;-webkit-text-size-adjust:100%;text-size-adjust:100%}
   display:flex; align-items:center; justify-content:center; font-style:normal; font-size:0.72rem; color:#e6cf94; }
 .iu-term b{ display:block; font-size:0.82rem; color:#fff8e8; }
 .iu-term b em{ font-style:normal; font-size:0.68rem; color:rgba(230,207,148,.8); margin-left:3px; }
+.iu-term b em:empty{ display:none; }
 .iu-term span{ display:block; margin-top:2px; font-size:0.76rem; line-height:1.6; color:rgba(247,242,228,.72); word-break:keep-all; }
 .iu-intro-axes{ display:flex; flex-wrap:wrap; gap:4px; margin:7px 0 0; }
 .iu-intro-axes span{ font-size:0.7rem; border:1px solid rgba(230,207,148,.35); border-radius:999px;
@@ -4524,6 +4525,27 @@ details.srt-expert[open]>summary{border-bottom:1px dashed #cfded7}
 .pwa-fine{font-size:.76rem;color:#7d8b84;margin:12px 0 0;line-height:1.6;word-break:keep-all}
 .pwa-pk{margin-top:12px;padding:12px;border:1px dashed #cfe3d9;border-radius:12px;font-size:.8rem;line-height:1.7;color:#3d5a4e;background:#f6fbf8}
 .pwa-pk b{color:#1f8570}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   49차 — 좁은 화면 상단 툴바가 오른쪽으로 잘리지 않게 (2026-12-10)
+     아이패드 분할창·휴대폰에서 'Deep Destiny Analysis'(운명 심화분석) 같은
+     긴 이름의 초록 단추와 명단 도구줄이 화면 밖으로 밀리던 것을 풉니다.
+     · 머리(브랜드줄)와 단추줄을 위아래로 나눠 각자 한 줄을 쓰게 하고
+     · 단추 이름은 좁으면 단추 안에서 줄바꿈되게 하고(밖으로 넘치지 않게)
+     · 명단 도구줄은 검색창이 한 줄, 단추·명수가 다음 줄로 내려가게 합니다.
+   ═══════════════════════════════════════════════════════════════════════ */
+@media (max-width:700px){
+  .srs-top-in{ flex-wrap:wrap; row-gap:7px; }
+  .srs-brand{ flex:1 1 100%; min-width:0; }
+  .srs-top-bt{ margin-left:0; width:100%; justify-content:flex-start; row-gap:6px; min-width:0; }
+  .srs-top-bt .srs-chip-bt{ white-space:normal; line-height:1.22; text-align:center; max-width:100%; }
+  .srs-bt-a, .srs-bt-b{ min-width:0; }
+}
+@media (max-width:460px){
+  .sr-top .sr-tool{ flex-wrap:wrap; row-gap:6px; }
+  .sr-top .sr-q{ flex:1 1 100%; }
+  .sr-top .sr-toolr{ width:100%; margin-left:0; justify-content:flex-end; }
+}
 
 /* 확인 상자 · 복사 시트 */
 .ask-sheet{padding-bottom:calc(18px + env(safe-area-inset-bottom))}

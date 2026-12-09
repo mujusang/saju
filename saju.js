@@ -544,6 +544,7 @@
   function afterPanel() {
     fillMemo();
     try { srLangSelSync(); } catch (e) { }
+    try { stripSoon(); } catch (e) { }
     try { i18nSoon(); } catch (e) { }
     try { qaWait(); } catch (e) { }
     /* 검증 보기·3축 표 — 서랍을 그린 뒤 그 자리로 내려 줍니다 */
@@ -579,6 +580,7 @@
   function afterHome() {
     try { srLangSelSync(); } catch (e) { }
     try { if (!IS_MINI && window.SAJU_CLOUD) window.SAJU_CLOUD.refreshLabels(); } catch (e) { }
+    try { stripSoon(); } catch (e) { }
     try { i18nSoon(); } catch (e) { }
     try { headSync(); } catch (e) { }
     try { threadAfterPaint(); } catch (e) { }
@@ -1322,6 +1324,7 @@
     document.body.appendChild(w);
     try { document.body.classList.add('iu-all-on'); } catch (e) { }
     if (typeof srI18nApply === 'function') { try { srI18nApply(w); } catch (e) { } }
+    try { stripSoon(); } catch (e) { }
   }
 
   /* 사주도사 답 아래 단추 — 보관함 · 일기 · 복사 · 펼치기 */
@@ -1636,6 +1639,53 @@
     '|\\b(?:Wood|Fire|Earth|Metal|Water)\\b|\\d+(?:[.,]\\d+)?', 'g');
 
   function isPacked() { return LANG !== 'ko' && LANG !== 'en'; }
+  /* ── 49차 — 서양권·베트남어 화면의 명리 용어 한자 병기 제거 ──────────────
+     지시(2026-12-10): "서양권 (用神) 한자 제거" — ko·ja·zh-CN·zh-TW 에서만
+     한자를 남기고 en·es·fr·vi 화면에서는 걷어 냅니다.
+       · 괄호째 붙은 한자 — " (用神)" " （用神）" 삭제
+       · 글자 하나만 남은 자리(첫 화면 네 낱말 카드의 <em>用神</em>) — 비움
+       · 문장 속에 홀로 남은 한자 — 영어 이름으로 ("Called 用神." → "Called the core element.")
+     오행 한자(Earth (土))와 간지(丙午 Byeong-O)는 명식 표기라 그대로 둡니다. */
+  var HAN_KEEP = { ko: 1, ja: 1, 'zh-CN': 1, 'zh-TW': 1 };
+  var TERM_HAN = '用神|喜神|忌神|大運|歲運|格局|調候|十星|五行|空亡|合沖|四柱';
+  var TERM_EN = {
+    '用神': 'the core element', '喜神': 'the supportive element', '忌神': 'the excess element',
+    '大運': 'the 10-year rhythm', '歲運': 'the annual rhythm', '格局': 'the structure',
+    '調候': 'seasonal balance', '十星': 'the ten roles', '五行': 'the five elements',
+    '空亡': 'empty branches', '合沖': 'combinations and clashes', '四柱': 'the four pillars'
+  };
+  var TERM_RE_PAREN = new RegExp('\\s*[（(]\\s*(?:' + TERM_HAN + ')\\s*[)）]', 'g');
+  var TERM_RE_BARE = new RegExp('(?:' + TERM_HAN + ')', 'g');
+  var TERM_RE_WHOLE = new RegExp('^(?:' + TERM_HAN + ')$');
+  function keepHan() { return !!HAN_KEEP[LANG]; }
+  function stripTermHan(root) {
+    if (!root || keepHan()) return;
+    var walk = function (el) {
+      var kids = el.childNodes || [];
+      for (var i = 0; i < kids.length; i++) {
+        var n = kids[i];
+        if (n.nodeType === 3) {
+          var raw = n.nodeValue || '';
+          if (!raw || !/[用喜忌大歲格調十五空合四]/.test(raw)) continue;
+          var t = raw.replace(TERM_RE_PAREN, '');
+          var whole = t.replace(/^\s+|\s+$/g, '');
+          if (whole && TERM_RE_WHOLE.test(whole)) t = t.replace(whole, '');
+          else t = t.replace(TERM_RE_BARE, function (m) { return TERM_EN[m] || ''; });
+          if (t !== raw) n.nodeValue = t;
+        } else if (n.nodeType === 1) {
+          var nm = n.nodeName;
+          if (nm === 'SCRIPT' || nm === 'STYLE' || nm === 'TEXTAREA' || nm === 'OPTION' || nm === 'SELECT') continue;
+          walk(n);
+        }
+      }
+    };
+    try { walk(root); } catch (e) { }
+  }
+  /* 사전을 거치지 않는 화면(영어판)은 그린 직후에 바로 걷어 냅니다 */
+  function stripSoon() {
+    if (isPacked() || LANG === 'ko') return;
+    try { stripTermHan(document.body); } catch (e) { }
+  }
   function normTxt(s) { return String(s == null ? '' : s).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim(); }
   function trLookup(s) {
     if (Object.prototype.hasOwnProperty.call(TR, s)) return TR[s];
@@ -1726,6 +1776,7 @@
     if (!isPacked() || !root) return;
     applyNodes(root);
     try { applyOptionText(root); } catch (e) { }
+    try { stripTermHan(root || document.body); } catch (e) { }
   }
   /* 선택 상자(option)의 글자도 그 언어로 — 값(value)은 그대로 둡니다 */
   function applyOptionText(root) {
