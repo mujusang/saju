@@ -1669,8 +1669,13 @@
           if (!raw || !/[用喜忌大歲格調十五空合四]/.test(raw)) continue;
           var t = raw.replace(TERM_RE_PAREN, '');
           var whole = t.replace(/^\s+|\s+$/g, '');
-          if (whole && TERM_RE_WHOLE.test(whole)) t = t.replace(whole, '');
-          else t = t.replace(TERM_RE_BARE, function (m) { return TERM_EN[m] || ''; });
+          if (whole && TERM_RE_WHOLE.test(whole)) {
+            /* 낱말 하나만 남은 자리(네 낱말 카드의 <em>用神</em>)는 글자째 걷어 냅니다 */
+            try { if (n.parentNode) { n.parentNode.removeChild(n); i--; continue; } } catch (e) { }
+            n.nodeValue = '';
+            continue;
+          }
+          t = t.replace(TERM_RE_BARE, function (m) { return TERM_EN[m] || ''; });
           if (t !== raw) n.nodeValue = t;
         } else if (n.nodeType === 1) {
           var nm = n.nodeName;
