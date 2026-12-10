@@ -109,12 +109,13 @@
 
   if (!MINI) {
     if (!sget(K_SENT)) { sset(K_SENT, '1'); send('visit', true); }
-    /* 홈 화면에 추가·공유 안내를 누른 것 — 아직 넣지 않았으면 사람이 밖으로 나가는 길목입니다 */
+    /* 홈 화면에 추가·공유 안내를 누른 것 — 아직 넣지 않았으면 사람이 밖으로 나가는 길목입니다.
+       설치 단추는 둘입니다: 화면에 원래 있던 #pwa-install 과 홈에서 saju.js 가 만드는 #pwa-hero.
+       둘 다 class="pwa-install" 이라 class 로 잡습니다. */
     document.addEventListener('click', function (ev) {
       var t = ev.target;
       if (!t || !t.closest) return;
-      if (t.closest('#pwa-install')) send('funnel_click', true);
-      else if (t.closest('[data-ex="share"]')) send('funnel_click', true);
+      if (t.closest('.pwa-install, [data-ex="share"]')) send('funnel_click', true);
     }, true);
   }
 
