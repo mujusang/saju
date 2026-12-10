@@ -8,7 +8,7 @@
      개인 사주 명단은 localStorage 에 있고, 로그인하면 암호문으로만 서버에 오릅니다.
    [바뀌면]
      CACHE 이름 끝의 숫자를 올리면 옛 저장본을 지우고 새로 시작합니다. */
-var CACHE = 'saju-pwa-v17';   /* 48차 — 대표 사주 ★ · 새 대화·지난 대화 · 中文 화면(2026-12-10) */
+var CACHE = 'saju-pwa-v18';   /* 48차 — 대표 사주 ★ · 새 대화·지난 대화 · 中文 화면(2026-12-10) */
 var SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', function(e){

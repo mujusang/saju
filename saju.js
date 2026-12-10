@@ -23,6 +23,8 @@
   var API_URL = CFG.url || 'https://tygoqtirwodclwdnyfaw.supabase.co/functions/v1/chart';
   var API_KEY = CFG.key || '';
   var IS_MINI = !!CFG.mini;
+  /* 유입처 — 방문·사용량 집계에만 씁니다(stats.js 가 정합니다. 없으면 direct) */
+  var SRC = (window.SAJU_STATS && window.SAJU_STATS.src) || (IS_MINI ? 'miniapp' : 'direct');
 
   var K = {
     roster: 'saju_roster_v1', lang: 'saju_lang', self: 'saju_self_id',
@@ -437,6 +439,8 @@
   /* ── 4. 서버 ─────────────────────────────────────────────────────── */
   function api(payload, opts) {
     opts = opts || {};
+    /* 유입처 한 낱말 — 서버가 질문·계산을 어느 길로 들어온 사람으로 셀지 정합니다 */
+    try { if (payload && payload.src == null) payload.src = SRC; } catch (e) { }
     var body = JSON.stringify(payload);
     var headers = { 'Content-Type': 'application/json' };
     if (API_KEY) { headers['apikey'] = API_KEY; headers['Authorization'] = 'Bearer ' + API_KEY; }
@@ -970,10 +974,13 @@
     if (!v.name) { toast('이름을 넣어 주십시오'); return; }
     if (!v.date && !v.sajuManual) { toast('생년월일을 넣어 주십시오'); return; }
     var go = function () {
+      var isNew = !SR.edit;
       if (SR.edit) srUpdate(SR.edit, v); else srAdd(v);
       SR.view = 'view'; SR.edit = ''; SR.form = null;
       saveWait();            /* 누르는 즉시 '저장 중…' 으로 바꿉니다 (같은 단추를 두 번 누르지 않게) */
       repaintBoth(); toast('사주 명단에 저장했습니다');
+      /* 사주 계산 한 건 — 숫자만 알립니다(개인정보 없음). 실패해도 화면은 그대로입니다. */
+      if (isNew && window.SAJU_STATS) { try { window.SAJU_STATS.event('chart_calc'); } catch (e) { } }
     };
     if (v.cal === '음' && v.date) {
       saveWait('음력 날짜를 양력으로 바꾸는 중…');
